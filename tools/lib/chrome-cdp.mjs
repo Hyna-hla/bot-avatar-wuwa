@@ -22,8 +22,6 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
 };
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 function withTimeout(promise, ms) {
   let timer;
   return Promise.race([
@@ -34,14 +32,24 @@ function withTimeout(promise, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
+function isExecutableFile(filePath) {
+  try {
+    return existsSync(filePath) && statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const isProcessExited = (proc) => proc.exitCode !== null || proc.signalCode !== null;
+
 /**
  * Locate a Chromium-based browser executable (CHROME_BIN, Windows Chrome/Edge, macOS, or Linux).
  */
 export function findBrowserExecutable() {
   const envBin = process.env.CHROME_BIN?.trim();
   if (envBin) {
-    if (existsSync(envBin)) return envBin;
-    throw new Error(`CHROME_BIN is set to "${envBin}", but no executable exists at that path.`);
+    if (isExecutableFile(envBin)) return envBin;
+    throw new Error(`CHROME_BIN is set to "${envBin}", but no executable file exists at that path.`);
   }
 
   const winCandidates = process.platform === 'win32' ? [
@@ -70,7 +78,7 @@ export function findBrowserExecutable() {
 
   const candidates = [...new Set([...winCandidates, ...posixCandidates])];
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (isExecutableFile(candidate)) return candidate;
   }
 
   throw new Error(
@@ -138,13 +146,34 @@ function startStaticServer(rootDir) {
   });
 }
 
-async function waitForPageWsUrl(userDataDir, chromeProc, timeoutMs = 15000) {
+function waitTickOrProcStop(chromeProc, ms) {
+  if (isProcessExited(chromeProc)) return Promise.resolve();
+  return new Promise((res) => {
+    const done = () => {
+      clearTimeout(timer);
+      chromeProc.off('error', done);
+      chromeProc.off('exit', done);
+      res();
+    };
+    const timer = setTimeout(done, ms);
+    chromeProc.once('error', done);
+    chromeProc.once('exit', done);
+  });
+}
+
+async function waitForPageWsUrl(userDataDir, chromeProc, executablePath, getSpawnError, timeoutMs = 15000) {
   const portFile = join(userDataDir, 'DevToolsActivePort');
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
-    if (chromeProc.exitCode !== null) {
-      throw new Error(`Browser exited unexpectedly with code ${chromeProc.exitCode} before CDP became ready.`);
+    const spawnErr = getSpawnError();
+    if (spawnErr) {
+      throw new Error(`Failed to launch browser "${executablePath}": ${spawnErr.message}`, { cause: spawnErr });
+    }
+    if (isProcessExited(chromeProc)) {
+      throw new Error(
+        `Browser exited unexpectedly (code=${chromeProc.exitCode}, signal=${chromeProc.signalCode}) before CDP became ready.`
+      );
     }
     if (existsSync(portFile)) {
       const portText = readFileSync(portFile, 'utf8').trim();
@@ -160,7 +189,7 @@ async function waitForPageWsUrl(userDataDir, chromeProc, timeoutMs = 15000) {
         }
       }
     }
-    await sleep(50);
+    await waitTickOrProcStop(chromeProc, 50);
   }
   throw new Error(`Timed out after ${timeoutMs}ms waiting for headless browser CDP endpoint.`);
 }
@@ -175,7 +204,7 @@ async function createCdpSession(wsUrl) {
   let nextId = 0;
   const pending = new Map();
   const listeners = new Map();
-  const timers = new Set();
+  const eventWaiters = new Set();
   const logs = [];
 
   ws.addEventListener('message', (ev) => {
@@ -204,12 +233,15 @@ async function createCdpSession(wsUrl) {
   });
 
   ws.addEventListener('close', () => {
-    for (const timer of timers) clearTimeout(timer);
-    timers.clear();
     for (const { reject: rej } of pending.values()) {
       rej(new Error('CDP WebSocket closed before response arrived.'));
     }
     pending.clear();
+    for (const waiter of [...eventWaiters]) {
+      waiter.fail(new Error('CDP WebSocket closed before event arrived.'));
+    }
+    eventWaiters.clear();
+    listeners.clear();
   });
 
   const send = (method, params = {}) =>
@@ -224,6 +256,13 @@ async function createCdpSession(wsUrl) {
     });
 
   const waitForEvent = (method, timeoutMs = 30000) => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      return {
+        promise: Promise.reject(new Error(`Cannot wait for CDP event "${method}": WebSocket is not open.`)),
+        cancel: () => {},
+      };
+    }
+
     let set = listeners.get(method);
     if (!set) {
       set = new Set();
@@ -231,53 +270,79 @@ async function createCdpSession(wsUrl) {
     }
     let timer;
     let onEvent;
+    let waiter;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (onEvent) set.delete(onEvent);
+      if (set.size === 0) listeners.delete(method);
+      if (waiter) eventWaiters.delete(waiter);
+    };
+
     const promise = new Promise((res, rej) => {
+      waiter = {
+        fail: (err) => {
+          cleanup();
+          rej(err);
+        },
+      };
+      eventWaiters.add(waiter);
+
       timer = setTimeout(() => {
-        timers.delete(timer);
-        set.delete(onEvent);
+        cleanup();
         rej(new Error(`Timed out after ${timeoutMs}ms waiting for CDP event "${method}".`));
       }, timeoutMs);
-      timers.add(timer);
+
       onEvent = (params) => {
-        clearTimeout(timer);
-        timers.delete(timer);
-        set.delete(onEvent);
+        cleanup();
         res(params);
       };
       set.add(onEvent);
     });
-    const cancel = () => {
-      clearTimeout(timer);
-      timers.delete(timer);
-      set.delete(onEvent);
-    };
-    return { promise, cancel };
+
+    return { promise, cancel: cleanup };
   };
 
   return { ws, send, waitForEvent, logs };
 }
 
-async function closeChromeProcess(chromeProc, send) {
-  const exited = chromeProc.exitCode !== null
-    ? Promise.resolve()
-    : new Promise((res) => chromeProc.once('exit', res));
-
-  if (chromeProc.exitCode === null && send) {
-    await withTimeout(send('Browser.close').catch(() => {}), 1000);
+async function closeChromeProcess(chromeProc, send, getSpawnError) {
+  if (!chromeProc || getSpawnError?.() || chromeProc.pid == null || isProcessExited(chromeProc)) {
+    return;
   }
 
-  await withTimeout(exited, 1500);
+  let onExit;
+  let onError;
+  const exited = new Promise((res) => {
+    onExit = res;
+    onError = res;
+    chromeProc.once('exit', onExit);
+    chromeProc.once('error', onError);
+  });
 
-  if (chromeProc.exitCode === null) {
-    try {
-      chromeProc.kill('SIGKILL');
-    } catch {
-      // Ignore if already exited
+  try {
+    if (send) {
+      await withTimeout(send('Browser.close').catch(() => {}), 1000);
     }
-    if (process.platform === 'win32' && chromeProc.pid) {
-      spawnSync('taskkill', ['/F', '/T', '/PID', String(chromeProc.pid)], { stdio: 'ignore' });
+
+    if (!isProcessExited(chromeProc) && !getSpawnError?.()) {
+      await withTimeout(exited, 1500);
     }
-    await withTimeout(exited, 1000);
+
+    if (!isProcessExited(chromeProc) && !getSpawnError?.()) {
+      try {
+        chromeProc.kill('SIGKILL');
+      } catch {
+        // Ignore if already exited
+      }
+      if (process.platform === 'win32' && chromeProc.pid) {
+        spawnSync('taskkill', ['/F', '/T', '/PID', String(chromeProc.pid)], { stdio: 'ignore' });
+      }
+      await withTimeout(exited, 1000);
+    }
+  } finally {
+    chromeProc.off('exit', onExit);
+    chromeProc.off('error', onError);
   }
 }
 
@@ -291,30 +356,38 @@ export async function withHeadlessPage(fn, opts = {}) {
   const deviceScaleFactor = opts.deviceScaleFactor ?? 1;
   const executablePath = opts.executablePath ?? findBrowserExecutable();
 
-  const httpServer = await startStaticServer(rootDir);
-  const userDataDir = mkdtempSync(join(tmpdir(), 'bot-avatar-cdp-'));
-  const chrome = spawn(
-    executablePath,
-    [
-      '--headless=new',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      '--hide-scrollbars',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-background-networking',
-      '--disable-extensions',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${userDataDir}`,
-      `--window-size=${width},${height}`,
-      'about:blank',
-    ],
-    { stdio: 'ignore' }
-  );
-
+  let httpServer;
+  let userDataDir;
+  let chrome;
+  let spawnError = null;
   let session;
+
   try {
-    const wsUrl = await waitForPageWsUrl(userDataDir, chrome);
+    httpServer = await startStaticServer(rootDir);
+    userDataDir = mkdtempSync(join(tmpdir(), 'bot-avatar-cdp-'));
+    chrome = spawn(
+      executablePath,
+      [
+        '--headless=new',
+        '--enable-webgl',
+        '--ignore-gpu-blocklist',
+        '--hide-scrollbars',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-background-networking',
+        '--disable-extensions',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${userDataDir}`,
+        `--window-size=${width},${height}`,
+        'about:blank',
+      ],
+      { stdio: 'ignore' }
+    );
+    chrome.on('error', (err) => {
+      spawnError = err;
+    });
+
+    const wsUrl = await waitForPageWsUrl(userDataDir, chrome, executablePath, () => spawnError);
     session = await createCdpSession(wsUrl);
     const { send, waitForEvent, logs } = session;
 
@@ -355,6 +428,7 @@ export async function withHeadlessPage(fn, opts = {}) {
       }
 
       const loaded = waitForEvent('Page.loadEventFired');
+      loaded.promise.catch(() => {});
       try {
         const navRes = await send('Page.navigate', { url: targetUrl });
         if (navRes?.errorText) {
@@ -396,15 +470,19 @@ export async function withHeadlessPage(fn, opts = {}) {
         }),
     });
   } finally {
-    await closeChromeProcess(chrome, session?.send);
+    await closeChromeProcess(chrome, session?.send, () => spawnError);
     if (session?.ws && session.ws.readyState <= WebSocket.OPEN) {
       session.ws.close();
     }
-    await httpServer.close();
-    try {
-      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
-    } catch {
-      // Best-effort cleanup if OS holds a transient handle
+    if (httpServer) {
+      await httpServer.close();
+    }
+    if (userDataDir) {
+      try {
+        rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+      } catch {
+        // Best-effort cleanup if OS holds a transient handle
+      }
     }
   }
 }
