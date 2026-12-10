@@ -82,6 +82,22 @@ const STAGE_HELPERS = `(() => {
       cx.drawImage(c, 0, 0);
       return { w: c.width, h: c.height, data: cx.getImageData(0, 0, c.width, c.height).data };
     },
+    readGl(el) {
+      const c = el.querySelector('canvas');
+      const gl = window.__botAvatarGl;
+      const buf = new Uint8Array(c.width * c.height * 4);
+      gl.finish();
+      gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      return buf;
+    },
+    maxChannelDiff(a, b) {
+      let m = 0;
+      for (let i = 0; i < a.length; i++) {
+        const d = Math.abs(a[i] - b[i]);
+        if (d > m) m = d;
+      }
+      return m;
+    },
     uvToCanvasXY(el, u, v) {
       const c = el.querySelector('canvas');
       const w = c.width;
@@ -128,33 +144,38 @@ test('core 6-layer WebGL suite', async (t) => {
         return [el.getAttribute('pose'), { w, h, hash: H.fnv1a(data) }];
       }));
 
-      // Verify explicit solid eye-style matches v1 default byte-for-byte, while wuwa differs
+      // Verify explicit solid eye-style matches v1 default (within <=1 LSB hardware MSAA), while wuwa differs
       const rin0 = avatars.find((el) => el.getAttribute('pose') === '0 0');
+      rin0.applyPose();
+      const rinDefaultGl = H.readGl(rin0);
       rin0.eyeStyle = 'solid';
-      const solidHash = H.fnv1a(H.read2d(rin0).data);
+      const solidMaxGlDiff = H.maxChannelDiff(rinDefaultGl, H.readGl(rin0));
       rin0.eyeStyle = 'wuwa';
-      const wuwaHash = H.fnv1a(H.read2d(rin0).data);
+      const wuwaMaxGlDiff = H.maxChannelDiff(rinDefaultGl, H.readGl(rin0));
       rin0.eyeStyle = null;
-      const restoredHash = H.fnv1a(H.read2d(rin0).data);
+      const restoredMaxGlDiff = H.maxChannelDiff(rinDefaultGl, H.readGl(rin0));
 
       // Verify a real version: 1 pack (nadeshiko) renders identically with default vs eye-style="solid"
       BotAvatar.define('v1-nadeshiko', ${JSON.stringify(nadeshikoPack)});
       const nad = H.mountCleanAvatar({ rig: 'v1-nadeshiko', pose: '0 0', width: '160px', blink: 'off' });
       await H.waitLoad(nad);
-      const nadDefaultHash = H.fnv1a(H.read2d(nad).data);
+      const nadDefaultGl = H.readGl(nad);
       nad.setAttribute('eye-style', 'solid');
-      const nadSolidHash = H.fnv1a(H.read2d(nad).data);
+      const nadSolidMaxGlDiff = H.maxChannelDiff(nadDefaultGl, H.readGl(nad));
+      nad.setAttribute('eye-style', 'wuwa');
+      const nadWuwaMaxGlDiff = H.maxChannelDiff(nadDefaultGl, H.readGl(nad));
       BotAvatar.undefine('v1-nadeshiko');
 
-      return { byPose, solidHash, wuwaHash, restoredHash, nadDefaultHash, nadSolidHash };
+      return { byPose, solidMaxGlDiff, wuwaMaxGlDiff, restoredMaxGlDiff, nadSolidMaxGlDiff, nadWuwaMaxGlDiff };
     })()`);
 
     assert.equal(res.byPose['0 0'].hash, 3088225376, 'Rin pose="0 0" must match v1 baseline pixel-for-pixel');
     assert.equal(res.byPose['15 -8'].hash, 4069169540, 'Rin pose="15 -8" must match v1 baseline pixel-for-pixel');
-    assert.equal(res.solidHash, res.byPose['0 0'].hash, 'explicit solid must match v1 default');
-    assert.equal(res.restoredHash, res.byPose['0 0'].hash, 'removing eye-style must restore v1 default');
-    assert.notEqual(res.wuwaHash, res.byPose['0 0'].hash, 'wuwa eye-style must alter eye rendering when explicitly set');
-    assert.equal(res.nadDefaultHash, res.nadSolidHash, 'v1 nadeshiko pack must default to solid eye rendering');
+    assert.ok(res.solidMaxGlDiff <= 1, `explicit solid must match v1 default (maxGlDiff=${res.solidMaxGlDiff})`);
+    assert.ok(res.restoredMaxGlDiff <= 1, `removing eye-style must restore v1 default (maxGlDiff=${res.restoredMaxGlDiff})`);
+    assert.ok(res.wuwaMaxGlDiff > 40, `wuwa eye-style must alter eye rendering when explicitly set (maxGlDiff=${res.wuwaMaxGlDiff})`);
+    assert.ok(res.nadSolidMaxGlDiff <= 1, `v1 nadeshiko pack must default to solid eye rendering (maxGlDiff=${res.nadSolidMaxGlDiff})`);
+    assert.ok(res.nadWuwaMaxGlDiff > 40, `v1 nadeshiko pack must support explicit wuwa eye-style (maxGlDiff=${res.nadWuwaMaxGlDiff})`);
     assert.deepEqual(ctx.logs.slice(logStart).filter((l) => l.startsWith('[exception]')), []);
     });
 
@@ -519,19 +540,7 @@ test('core 6-layer WebGL suite', async (t) => {
             if (b > r + 25 && b > 90) blueStrokeCount++;
           }
         }
-        const gl = window.__botAvatarGl;
-        const glBuf = new Uint8Array(w * h * 4);
-        gl.finish();
-        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, glBuf);
-        return { neutralWhiteCount, blueStrokeCount, eyeBox, glBuf };
-      };
-      const maxChannelDiff = (a, b) => {
-        let m = 0;
-        for (let i = 0; i < a.length; i++) {
-          const d = Math.abs(a[i] - b[i]);
-          if (d > m) m = d;
-        }
-        return m;
+        return { neutralWhiteCount, blueStrokeCount, eyeBox, glBuf: H.readGl(target) };
       };
 
       // 1. Open neutral eyes (uForm === 0) must have bright catchlight in upper-left eye quadrant
@@ -548,8 +557,8 @@ test('core 6-layer WebGL suite', async (t) => {
       const blinkWuwa = scanEyeBox(el);
       el.eyeStyle = 'solid';
       const blinkSolid = scanEyeBox(el);
-      const blinkMaxEyeDiff = maxChannelDiff(blinkWuwa.eyeBox, blinkSolid.eyeBox);
-      const blinkMaxGlDiff = maxChannelDiff(blinkWuwa.glBuf, blinkSolid.glBuf);
+      const blinkMaxEyeDiff = H.maxChannelDiff(blinkWuwa.eyeBox, blinkSolid.eyeBox);
+      const blinkMaxGlDiff = H.maxChannelDiff(blinkWuwa.glBuf, blinkSolid.glBuf);
       el.eyeStyle = null;
 
       // 4. Happy (^ ^) expression: zero catchlight, pure pupil arc, matches 'solid'
@@ -558,8 +567,8 @@ test('core 6-layer WebGL suite', async (t) => {
       const happyWuwa = scanEyeBox(elHappy);
       elHappy.eyeStyle = 'solid';
       const happySolid = scanEyeBox(elHappy);
-      const happyMaxEyeDiff = maxChannelDiff(happyWuwa.eyeBox, happySolid.eyeBox);
-      const happyMaxGlDiff = maxChannelDiff(happyWuwa.glBuf, happySolid.glBuf);
+      const happyMaxEyeDiff = H.maxChannelDiff(happyWuwa.eyeBox, happySolid.eyeBox);
+      const happyMaxGlDiff = H.maxChannelDiff(happyWuwa.glBuf, happySolid.glBuf);
 
       BotAvatar.undefine('test-wuwa-eyes');
       return {
