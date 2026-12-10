@@ -1,0 +1,96 @@
+/* Design tokens. Light is the default; [data-theme="dark"] (set before first paint by
+   index.html, kept in sync by composables/theme.ts) switches every color at once. */
+:root {
+  --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --header-h: 60px;
+  --page-w: 1280px;
+  --gutter: 24px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-soft: #f8f8fa;
+  --surface: #ffffff;
+  --surface-2: #f3f3f6;
+  --surface-3: #ebebf0;
+  --border: #e6e6eb;
+  --border-strong: #d2d2da;
+  --text: #17171c;
+  --text-2: #54545f;
+  --text-3: #8a8a96;
+  --brand: #6a55e0;
+  --brand-hover: #5a45d2;
+  --brand-text: #5b47d4;
+  --brand-soft: rgba(106, 85, 224, 0.09);
+  --brand-line: rgba(106, 85, 224, 0.28);
+  --on-brand: #ffffff;
+  --accent: #f0a500;
+  --danger: #dc3c46;
+  --success: #188a4b;
+  --code-bg: #f6f6f9;
+  --code-text: #2c2c36;
+  --header-bg: rgba(255, 255, 255, 0.78);
+  --shadow-sm: 0 1px 2px rgba(20, 20, 40, 0.06);
+  --shadow: 0 1px 2px rgba(20, 20, 40, 0.04), 0 10px 30px -12px rgba(20, 20, 40, 0.12);
+  --shadow-lg: 0 30px 80px -30px rgba(40, 30, 90, 0.3);
+  --glow: rgba(124, 104, 240, 0.32);
+  --glow-2: rgba(255, 180, 80, 0.22);
+  --dots: rgba(20, 20, 40, 0.09);
+  --checker-a: #ececf0;
+  --checker-b: #f8f8fa;
+  --tk-tag: #22863a;
+  --tk-attr: #6f42c1;
+  --tk-str: #032f62;
+  --tk-punct: #6a737d;
+  --tk-comment: #6a737d;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #09090b;
+  --bg-soft: #0e0e11;
+  --surface: #111115;
+  --surface-2: #17171c;
+  --surface-3: #202027;
+  --border: #222229;
+  --border-strong: #32323b;
+  --text: #f3f3f6;
+  --text-2: #a3a3ae;
+  --text-3: #6c6c78;
+  --brand: #9583ff;
+  --brand-hover: #a796ff;
+  --brand-text: #b3a6ff;
+  --brand-soft: rgba(149, 131, 255, 0.13);
+  --brand-line: rgba(149, 131, 255, 0.35);
+  --on-brand: #0c0b14;
+  --accent: #ffc93c;
+  --danger: #ff6b6b;
+  --success: #4ade80;
+  --code-bg: #0d0d11;
+  --code-text: #d8d8e0;
+  --header-bg: rgba(9, 9, 11, 0.72);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -14px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 30px 90px -30px rgba(0, 0, 0, 0.8);
+  --glow: rgba(132, 110, 255, 0.28);
+  --glow-2: rgba(255, 170, 70, 0.12);
+  --dots: rgba(255, 255, 255, 0.07);
+  --checker-a: #1b1b20;
+  --checker-b: #111115;
+  --tk-tag: #7ee787;
+  --tk-attr: #d2a8ff;
+  --tk-str: #a5d6ff;
+  --tk-punct: #8b949e;
+  --tk-comment: #8b949e;
+}
+
+@media (max-width: 640px) {
+  :root { --gutter: 16px; --header-h: 56px; }
+}

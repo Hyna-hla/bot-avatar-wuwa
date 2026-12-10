@@ -1,0 +1,42 @@
+{
+  "name": "@bot-avatar/maker",
+  "version": "0.1.1",
+  "license": "MIT",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "Build a <bot-avatar> pack in the browser from a layered SVG or two pictures: the layer splitter, prompts, and saved-avatar store.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jaciezyt/bot-avatar.git",
+    "directory": "packages/maker"
+  },
+  "homepage": "https://github.com/Jaciezyt/bot-avatar#readme",
+  "bugs": {
+    "url": "https://github.com/Jaciezyt/bot-avatar/issues"
+  },
+  "main": "./src/index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "index.d.ts",
+    "src/"
+  ],
+  "sideEffects": [
+    "./src/*.js"
+  ],
+  "peerDependencies": {
+    "@bot-avatar/core": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@bot-avatar/core": {
+      "optional": true
+    }
+  }
+}

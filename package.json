@@ -1,0 +1,22 @@
+{
+  "name": "bot-avatar-workspace",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "A flat character avatar that turns its head and eyes toward the cursor (2.5D, WebGL): web component, Vue / React wrappers, an avatar maker and a playground.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jaciezyt/bot-avatar.git"
+  },
+  "homepage": "https://github.com/Jaciezyt/bot-avatar#readme",
+  "bugs": {
+    "url": "https://github.com/Jaciezyt/bot-avatar/issues"
+  },
+  "scripts": {
+    "dev": "pnpm --filter playground dev",
+    "build": "pnpm --filter playground build",
+    "typecheck": "pnpm --filter playground typecheck",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "packageManager": "pnpm@11.8.0"
+}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin: 0; background: #000; color: #888; font: 12px -apple-system, sans-serif; }
+      .grid { display: grid; grid-template-columns: 40px repeat(var(--n), calc(var(--s) * 1.25)); gap: 14px 10px; padding: 20px; align-items: center; justify-items: center; }
+      bot-avatar { width: var(--s); }
+      #err { color: #f66; padding: 0 20px; }
+    </style>
+  </head>
+  <body>
+    <div id="err"></div>
+    <div class="grid" id="g"></div>
+    <script>
+      window.addEventListener('error', (e) => (document.getElementById('err').textContent += ' ' + e.message));
+      const oe = console.error;
+      console.error = (...a) => { document.getElementById('err').textContent += ' ' + a.join(' '); oe(...a); };
+    </script>
+    <script src="../packages/core/src/rin-front-texture.js"></script>
+    <script src="../packages/core/src/bot-avatar.js"></script>
+    <script>
+      const q = new URLSearchParams(location.search); const yaws = (q.get('y')||'-30,-15,0,15,25,35').split(',').map(Number);
+      const pitches = (q.get('p')||'-20,0,6,22').split(',').map(Number); document.documentElement.style.setProperty('--s', (q.get('s')||120)+'px'); g0 = 0;
+      const R = BotAvatar.rigs[q.get('rig') || 'rin']; if (q.get('prof')) R.head.profile = +q.get('prof'); if (q.get('depth')) R.head.depth = +q.get('depth'); if (q.get('face')) { const [x,y,rx,ry,d,p] = q.get('face').split(',').map(Number); R.bumps[1] = { x, y, rx, ry, depth: d, power: p, mode: 'max' }; } if (q.get('fill')) R.outlineFill = +q.get('fill'); if (q.get('old')) { R.shade = 0; R.hairDepth = 0.04; R.camera = 4; } for (const k of ['shade','hairDepth','backDepth','camera']) if (q.get(k)) R[k] = +q.get(k); if (q.get('noshell')) delete R.backShell; if (q.get('nolocks')) delete R.locks; if (q.get('straight')) R.locks.straighten[2] = +q.get('straight'); if (q.get('lw')) R.locks.width[0] = +q.get('lw'); if (q.get('ll')) R.locks.length = +q.get('ll'); if (q.get('blur')) R.locks.rootBlur = +q.get('blur'); if (q.get('lockroot')) R.locks.root = +q.get('lockroot'); if (q.get('lockfull')) R.locks.full = +q.get('lockfull'); if (q.get('float')) R.hairFloat = q.get('float').split(',').map(Number); if (q.get('side')) R.hairSide = q.get('side').split(',').map(Number); if (q.get('shell')) R.backShell.depth = +q.get('shell'); if (q.get('taper')) R.backShell.taper = q.get('taper').split(',').map(Number); document.title = JSON.stringify(R.bumps); const g = document.getElementById('g'); g.style.setProperty('--n', yaws.length);
+      g.append(document.createElement('div'));
+      for (const y of yaws) { const d = document.createElement('div'); d.textContent = 'yaw ' + y; g.append(d); }
+      for (const p of pitches) {
+        const d = document.createElement('div'); d.textContent = 'pitch ' + p; g.append(d);
+        for (const y of yaws) {
+          const a = document.createElement('bot-avatar');
+          a.setAttribute('rig', q.get('rig') || 'rin');
+          a.setAttribute('pose', `${y} ${p}`);
+          if (!q.get('noeyes')) a.setAttribute('eyes', window.RIN_FRONT.eyes); if (!q.get('nohair')) a.setAttribute('hair', window.RIN_FRONT.hair); if (q.get('old')) { a.setAttribute('src', window.RIN_FRONT.head); } else { a.setAttribute('back', window.RIN_FRONT.back); a.setAttribute('src', window.RIN_FRONT.face); }
+          g.append(a);
+        }
+      }
+    </script>
+  </body>
+</html>

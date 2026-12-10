@@ -1,0 +1,28 @@
+{
+  "name": "playground",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The bot-avatar playground: a demo page, and the maker that turns two pictures into an avatar.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@bot-avatar/core": "workspace:*",
+    "@bot-avatar/maker": "workspace:*",
+    "@bot-avatar/vue": "workspace:*",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.0",
+    "marked": "18.2.1",
+    "shiki": "4.6.0",
+    "typescript": "~5.6.0",
+    "vite": "^6.0.0",
+    "vue-tsc": "^2.2.0"
+  }
+}

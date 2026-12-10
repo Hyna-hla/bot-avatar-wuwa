@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>bot-avatar</title>
+    <meta name="description" content="A flat character avatar that turns its head and eyes toward the cursor. 会看着你的 2.5D bot 头像：Web Component、Vue、React" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://bot-avatar.jaciezyt.com/" />
+    <meta property="og:title" content="bot-avatar · Bot avatars that look back at you" />
+    <meta property="og:description" content="Turn a flat character drawing into a head-turning, blinking 2.5D avatar. Web Component, Vue 3, React & SVG Maker" />
+    <meta property="og:image" content="https://bot-avatar.jaciezyt.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="bot-avatar — Rin and Nadeshiko 2.5D avatars looking toward a mouse cursor" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="bot-avatar · Bot avatars that look back at you" />
+    <meta name="twitter:description" content="Turn a flat character drawing into a head-turning, blinking 2.5D avatar. Web Component, Vue 3, React & SVG Maker" />
+    <meta name="twitter:image" content="https://bot-avatar.jaciezyt.com/og.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%236a55e0'/%3E%3Cellipse cx='11.5' cy='17' rx='2.4' ry='3.6' fill='%23fff'/%3E%3Cellipse cx='20.5' cy='17' rx='2.4' ry='3.6' fill='%23fff'/%3E%3C/svg%3E" />
+    <script>
+      // the theme before the first paint (see src/composables/theme.ts)
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem('bot-avatar:theme'); } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

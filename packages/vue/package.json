@@ -1,0 +1,37 @@
+{
+  "name": "@bot-avatar/vue",
+  "version": "0.1.1",
+  "license": "MIT",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "Vue 3 wrapper for <bot-avatar>.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jaciezyt/bot-avatar.git",
+    "directory": "packages/vue"
+  },
+  "homepage": "https://github.com/Jaciezyt/bot-avatar#readme",
+  "bugs": {
+    "url": "https://github.com/Jaciezyt/bot-avatar/issues"
+  },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "dependencies": {
+    "@bot-avatar/core": "workspace:^"
+  },
+  "peerDependencies": {
+    "vue": ">=3.3"
+  }
+}

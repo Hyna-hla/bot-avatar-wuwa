@@ -1,0 +1,137 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (pack & verify without publishing to npm)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check package versions & dist-tag
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const dirs = ["core", "vue", "react", "maker"];
+            const versions = dirs.map((d) => {
+              const p = JSON.parse(fs.readFileSync(`packages/${d}/package.json`, "utf8"));
+              return { name: p.name, version: p.version };
+            });
+            console.log("Workspace package versions:", versions);
+            const unique = [...new Set(versions.map((v) => v.version))];
+            if (unique.length !== 1) {
+              console.error("Package versions do not match:", versions);
+              process.exit(1);
+            }
+            const ver = unique[0];
+            if (process.env.REF_TYPE === "tag") {
+              const tagVer = process.env.REF_NAME.replace(/^v/, "");
+              if (tagVer !== ver) {
+                console.error(`Tag ${process.env.REF_NAME} does not match package.json version ${ver}`);
+                process.exit(1);
+              }
+            }
+            const pre = ver.includes("-");
+            const distTag = pre ? (ver.split("-")[1].split(".")[0] || "next") : "latest";
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${ver}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `dist_tag=${distTag}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `prerelease=${pre}\n`);
+          '
+
+      - name: Typecheck & build
+        run: pnpm typecheck && pnpm build
+
+      - name: Pack packages
+        run: |
+          rm -rf /tmp/pack-check && mkdir -p /tmp/pack-check
+          for dir in core vue react maker; do
+            (cd "packages/$dir" && pnpm pack --pack-destination /tmp/pack-check)
+          done
+          ls -lh /tmp/pack-check
+
+      - name: Configure npm authentication
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          echo "node $(node -v), npm $(npm -v), pnpm $(pnpm -v)"
+          if [ -n "$NPM_TOKEN" ]; then
+            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+            echo "Authenticated with NPM_TOKEN secret"
+          else
+            echo "No NPM_TOKEN secret set; using npm Trusted Publishing (OIDC)"
+          fi
+
+      - name: Publish packages to npm
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          DIST_TAG: ${{ steps.meta.outputs.dist_tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          IS_PUBLIC: ${{ github.event.repository.private == false }}
+        run: |
+          for pkg in core vue react maker; do
+            NAME="@bot-avatar/$pkg"
+            TGZ="/tmp/pack-check/bot-avatar-${pkg}-${VERSION}.tgz"
+            if [ "$DRY_RUN" != "true" ] && npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+              echo "Skipping ${NAME}@${VERSION} (already published)"
+              continue
+            fi
+            FLAGS="--access public --tag $DIST_TAG"
+            if [ "$DRY_RUN" = "true" ]; then
+              FLAGS="$FLAGS --dry-run"
+            elif [ "$IS_PUBLIC" = "true" ]; then
+              FLAGS="$FLAGS --provenance"
+            fi
+            echo "Publishing ${NAME}@${VERSION} ($TGZ)..."
+            npm publish "$TGZ" $FLAGS
+          done
+
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists, skipping"
+          else
+            FLAGS="--generate-notes"
+            if [ "$PRERELEASE" = "true" ]; then
+              FLAGS="$FLAGS --prerelease"
+            fi
+            gh release create "$TAG" --title "$TAG" $FLAGS
+          fi

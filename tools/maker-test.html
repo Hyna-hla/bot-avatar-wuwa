@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Dev harness for avatar-maker.js: builds a pack from two image URLs (plus the optional
+     recolored picture ③ as r=) and shows it in a pose grid + its layers. Open over http
+     (images must be same-origin), e.g.
+     tools/maker-test.html?f=front.png&a=nofront.png&y=-18,0,18&p=-12,0,8&s=220
+     Driven headless by tools/maker-run.mjs. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin: 0; background: #000; color: #aaa; font: 12px -apple-system, sans-serif; }
+      .grid { display: grid; grid-template-columns: 50px repeat(var(--n), calc(var(--s) * 1.25)); gap: 10px; padding: 16px; align-items: center; justify-items: center; }
+      bot-avatar { width: var(--s); }
+      .layers { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 16px 16px; max-width: 1150px; }
+      .layers figure { margin: 0; text-align: center; }
+      .layers img { width: 200px; height: 200px; background: repeating-conic-gradient(#333 0 25%, #222 0 50%) 0 0 / 16px 16px; }
+      #err { color: #f66; padding: 0 16px; white-space: pre-wrap; }
+      pre { padding: 0 16px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <div id="err"></div>
+    <div class="grid" id="g"></div>
+    <div class="layers" id="layers"></div>
+    <pre id="out"></pre>
+    <script>
+      window.addEventListener('error', (e) => (document.getElementById('err').textContent += e.message + '\n'));
+    </script>
+    <script src="../packages/maker/src/avatar-prompts.js"></script>
+    <script src="../packages/maker/src/avatar-maker.js"></script>
+    <script src="../packages/core/src/bot-avatar.js"></script>
+    <script>
+      (async () => {
+        const q = new URLSearchParams(location.search);
+        const yaws = (q.get('y') || '-18,0,18').split(',').map(Number);
+        const pitches = (q.get('p') || '-12,0,8').split(',').map(Number);
+        document.documentElement.style.setProperty('--s', (q.get('s') || 200) + 'px');
+        try {
+          const t0 = performance.now();
+          const opts = { name: q.get('name') || 'test', debug: !!q.get('debug') };
+          if (q.get('skin')) opts.skin = q.get('skin').split(',').map(Number);
+          if (q.get('tol')) opts.skinTolerance = +q.get('tol');
+          if (q.get('r')) opts.recolor = q.get('r');
+          const pack = await AvatarMaker.build(q.get('f'), q.get('a'), opts);
+          const ms = Math.round(performance.now() - t0);
+          if (q.get('rig')) Object.assign(pack.rig, JSON.parse(q.get('rig')));
+          window.__pack = pack;
+          BotAvatar.define('test', pack);
+          const g = document.getElementById('g');
+          g.style.setProperty('--n', yaws.length);
+          g.append(document.createElement('div'));
+          for (const y of yaws) g.append(Object.assign(document.createElement('div'), { textContent: 'yaw ' + y }));
+          for (const p of pitches) {
+            g.append(Object.assign(document.createElement('div'), { textContent: 'pitch ' + p }));
+            for (const y of yaws) {
+              const a = document.createElement('bot-avatar');
+              a.setAttribute('rig', 'test');
+              a.setAttribute('pose', `${y} ${p}`);
+              g.append(a);
+            }
+          }
+          if (!q.get('nolayers'))
+            for (const [k, url] of Object.entries({ ...pack.layers, ...(pack.debug || {}) })) {
+              if (!url) continue;
+              const f = document.createElement('figure');
+              f.innerHTML = `<img src="${url}"><figcaption>${k}</figcaption>`;
+              document.getElementById('layers').append(f);
+            }
+          document.getElementById('out').textContent = JSON.stringify({ ms, meta: pack.meta, rig: pack.rig });
+        } catch (e) {
+          document.getElementById('err').textContent += (e.stack || e) + '\n';
+          window.__error = String(e.stack || e);
+        }
+        setTimeout(() => (window.__done = true), 400);
+      })();
+    </script>
+  </body>
+</html>
