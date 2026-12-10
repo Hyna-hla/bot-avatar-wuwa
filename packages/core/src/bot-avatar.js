@@ -39,9 +39,12 @@
  *            same-origin or CORS-enabled (WebGL can't read tainted images); data: URLs work.
  *   hair     optional front-hair layer drawn slightly in front of the head (parallax)
  *   back     optional back-hair layer drawn behind src (then src is just the face)
+ *   back-extra  optional rear floating layer (halo, hairpin) drawn behind back/backShell
+ *   front-extra optional front translucent/crown layer (veil, horns) drawn in front of hair
  *   eyes     optional eye layer. mask mode: R = eye coverage, G = where eyes may show (the
  *            face), B = area to paint out (eyes grown a little; falls back to R).
  *            sprite mode: the eyes themselves (RGBA).
+ *   eye-style   optional 'wuwa' | 'solid' (overrides rig.eyes.style live without reload)
  *   fallback optional flat image shown when WebGL is unavailable (defaults to the pack's
  *            flat drawing, else src)
  *   track    "hover" (default) – follow the pointer only while it is inside the closest
@@ -180,7 +183,7 @@
     },
   };
 
-  // Avatar packs registered with BotAvatar.define(): id → layer URLs { back, face, hair, eyes, flat }.
+  // Avatar packs registered with BotAvatar.define(): id → layer URLs { backExtra, back, face, hair, eyes, frontExtra, flat }.
   const packs = {};
   const packFetches = {};
 
@@ -188,6 +191,7 @@
   const HEAD_SPRING = { stiffness: 110, damping: 0.8 };
   const EYE_SPRING = { stiffness: 520, damping: 0.85 };
   const LOCK_SPRING = { stiffness: 60, damping: 0.45 }; // side locks: a slower follower → a swing or two
+  const BACK_EXTRA_SPRING = { stiffness: 85, damping: 0.75 }; // rear ornaments / floating ponytail lag
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
 
@@ -388,7 +392,8 @@
   const bleedOf = (rig) => {
     const w = widenOf(rig);
     const out = w && w.k > 0 ? widenX(w, 1) - 1 : 0; // how far widening moves the sides out
-    return Math.max(rig.overflow, (0.5 + rig.overflow + out) * zoomOf(rig) - 0.5);
+    const ext = Math.max(0.5, rig.extraExtent ?? 0.5);
+    return Math.max(rig.overflow, (ext + rig.overflow + out) * zoomOf(rig) - 0.5);
   };
 
   // rig.faceWidth: the drawing stretched sideways about the head's center — by the full factor
@@ -628,6 +633,8 @@
     uniform vec4 uBody;     // offset x, y (model units) and scale x, y about uAnchor
     uniform vec2 uAnchor;   // bottom of the head: squashing keeps it in place
     uniform vec4 uWiden;    // rig.faceWidth: factor − 1 (0 = off), where it eases out (from, to), center x
+    uniform float uFlatPlane; // 1.0: flat rigid plane at z = uDz (skips inside falloff & head relief)
+    uniform float uUnlit;     // 1.0: vShade = 1.0 (skips directional turn darkening/brightening)
     varying vec2 vUV;
     varying float vShade;
     varying float vShadeIn; // back shell seen from the inside (see the end of main)
@@ -659,10 +666,10 @@
       vec2 e = (aPos.xy - uHeadE.xy) / uHeadE.zw;
       float inside = smoothstep(0.0, 0.4, 1.0 - dot(e, e)); // full offset except near the rim
       float dz = uDz;
-      if (uHang > 0.5 && uRamp.y > uRamp.x) dz = mix(uRamp.z, uDz, smoothstep(uRamp.x, uRamp.y, aUV.y));
+      if (uRamp.y > uRamp.x) dz = mix(uRamp.z, uDz, smoothstep(uRamp.x, uRamp.y, aUV.y));
       if (uHang > 0.5 && uFloatK.x > 0.5) dz = mix(uRamp.z, dz, smoothstep(uFloatK.y, uFloatK.z, texture2D(uFloat, aUV).r));
       if (uHang > 0.5 && uSide.y > uSide.x) dz = mix(dz, uSide.z, smoothstep(uSide.x, uSide.y, abs(aUV.x - 0.5)));
-      vec3 a = aPos + vec3(0.0, 0.0, dz * inside);
+      vec3 a = uFlatPlane > 0.5 ? vec3(aPos.xy, uDz) : aPos + vec3(0.0, 0.0, dz * inside);
       // Side locks: the hanging part lies in its root's depth plane, a vertical strand.
       float wh = aHang * uHang;
       if (wh > 0.0) {
@@ -712,20 +719,25 @@
       float w = 1.0 - p.z / uCam;
       gl_Position = vec4(p.xy * uScale, -p.z * w, w);
       vUV = uBackPass > 0.5 ? uBackUV.xy + (aUV - uBackUV.xy) * uBackUV.z : aUV;
-      // Only the *change* in lighting is applied, so the rest pose is exactly the drawing:
-      // the side turning toward the light brightens a touch, the side turning away dims.
-      // Brightening is damped: the skin is already near white and would just wash out.
-      vec3 n2 = uRot * nrm;
-      // The back shell only ever shows texels from near the outline, drawn as lit at the rim.
-      vec3 n0 = uBackPass > 0.5 ? normalize(vec3(nrm.xy, 0.001)) : nrm;
-      float d = max(dot(n2, uLight), 0.0) - max(dot(n0, uLight), 0.0);
-      vShade = 1.0 + uShade * (d < 0.0 ? d : 0.3 * d);
-      // Where the drawing's outline lies inside the head ellipse, turning shows the back shell
-      // from the inside through the gap; it stands in for the front of the head there, so
-      // it's shaded with the front's normal (else it's darker than the outline next to it).
-      vec3 nf = vec3(nrm.xy, -nrm.z);
-      float df = max(dot(uRot * nf, uLight), 0.0) - max(dot(nf, uLight), 0.0);
-      vShadeIn = 1.0 + uShade * (df < 0.0 ? df : 0.3 * df);
+      if (uUnlit > 0.5) {
+        vShade = 1.0;
+        vShadeIn = 1.0;
+      } else {
+        // Only the *change* in lighting is applied, so the rest pose is exactly the drawing:
+        // the side turning toward the light brightens a touch, the side turning away dims.
+        // Brightening is damped: the skin is already near white and would just wash out.
+        vec3 n2 = uRot * nrm;
+        // The back shell only ever shows texels from near the outline, drawn as lit at the rim.
+        vec3 n0 = uBackPass > 0.5 ? normalize(vec3(nrm.xy, 0.001)) : nrm;
+        float d = max(dot(n2, uLight), 0.0) - max(dot(n0, uLight), 0.0);
+        vShade = 1.0 + uShade * (d < 0.0 ? d : 0.3 * d);
+        // Where the drawing's outline lies inside the head ellipse, turning shows the back shell
+        // from the inside through the gap; it stands in for the front of the head there, so
+        // it's shaded with the front's normal (else it's darker than the outline next to it).
+        vec3 nf = vec3(nrm.xy, -nrm.z);
+        float df = max(dot(uRot * nf, uLight), 0.0) - max(dot(nf, uLight), 0.0);
+        vShadeIn = 1.0 + uShade * (df < 0.0 ? df : 0.3 * df);
+      }
     }`;
   const FS = `
     precision mediump float;
@@ -742,6 +754,8 @@
     uniform vec3 uIris;
     uniform vec3 uSkin;
     uniform float uCutoff;
+    uniform float uAlpha;     // layer opacity multiplier (default 1.0)
+    uniform float uEyeStyle;  // 0.0 = solid, 1.0 = wuwa
     uniform float uBackPass;
     uniform float uBackFade;   // the back shell fades in as the head leaves the drawn pose
     // Expressions. uForm = 0: the eyes exactly as drawn. 1: reshape them —
@@ -811,10 +825,34 @@
       return tint.w > 0.5 ? tint.rgb * e.a : min(e.rgb * (right ? uEyeLight.y : uEyeLight.x), vec3(e.a));
     }
 
+    // WuWa dynamic eye shader: subtle upper lid shadow + lower iris luminescence + dual catchlights.
+    vec4 wuwaEye(vec4 e, vec2 ts, bool right, float lidNow, float bendNow) {
+      if (uEyeStyle <= 0.5 || e.a <= 0.001) return e;
+      vec4 g = right ? uEyeR : uEyeL;
+      vec2 n = (ts - g.xy) / max(g.zw, vec2(1e-4)); // ts = un-squashed eye-tex UV
+      float topShadow = 1.0 - 0.18 * (1.0 - smoothstep(-0.75, 0.05, n.y));
+      float botGlow = 0.22 * smoothstep(0.05, 0.85, n.y) * (1.0 - 0.35 * abs(n.x));
+      vec3 base = (e.rgb / e.a) * topShadow;
+      base = clamp(base + vec3(botGlow) * (0.45 + 0.55 * base), 0.0, 1.0);
+      float hlFade = smoothstep(0.35, 0.75, lidNow) * (1.0 - smoothstep(0.0, 0.25, bendNow));
+      vec2 pShift = clamp(uEyeShift * 14.0, vec2(-0.14), vec2(0.14));
+      float rMin = max(min(g.z, g.w), 1e-4);
+      vec2 d1 = (ts - (g.xy + vec2(-0.30, -0.34) * g.zw + pShift * g.zw)) / rMin;
+      vec2 d2 = (ts - (g.xy + vec2(0.28, 0.34) * g.zw - 0.5 * pShift * g.zw)) / rMin;
+      float aa = max(uPx / rMin, 1e-4);
+      float h1 = 1.0 - smoothstep(0.20 - aa, 0.20 + aa, length(d1));
+      float h2 = 1.0 - smoothstep(0.095 - aa, 0.095 + aa, length(d2));
+      vec3 finalRgb = mix(base, vec3(1.0), clamp((0.92 * h1 + 0.65 * h2) * hlFade, 0.0, 1.0));
+      e.rgb = min(finalRgb * e.a, vec3(e.a)); // strict premultiplied clamp
+      return e;
+    }
+
     // The drawn eye at t (premultiplied); a negative bias keeps a squashed lookup sharp.
     vec4 eyeTex(vec2 t, float bias, bool right) {
       vec4 e = texture2D(uEyes, t, bias);
-      return uEyeMode > 1.5 ? vec4(spriteRgb(e, right), e.a) : vec4(uIris, 1.0) * e.r;
+      if (uEyeMode <= 1.5) return vec4(uIris, 1.0) * e.r;
+      e.rgb = spriteRgb(e, right);
+      return wuwaEye(e, t, right, uForm > 0.5 ? uFormK.x : 1.0, uForm > 0.5 ? uFormK.y : 0.0);
     }
 
     // Signed distance to an arc (iq): p from the circle's center, y up, symmetric about +y;
@@ -879,6 +917,7 @@
         } else {
           e = texture2D(uEyes, t) * c.a;
           e.rgb = spriteRgb(e, !left);
+          if (uEyeStyle > 0.5) e = wuwaEye(e, t, !left, 1.0, 0.0);
         }
         c.rgb = e.rgb + c.rgb * (1.0 - e.a);
       } else if (uEyeMode > 0.5) {
@@ -894,8 +933,10 @@
         c.rgb = mix(c.rgb, uIris * c.a, moved);
       }
       if (uBackPass > 0.5) c *= uBackFade;
+      c *= uAlpha;
       if (c.a < uCutoff) discard;
       c.rgb *= uBackPass > 0.5 && !gl_FrontFacing ? vShadeIn : vShade;
+      if (uEyeStyle > 0.5) c.rgb = min(c.rgb, vec3(c.a));
       gl_FragColor = c;
     }`;
 
@@ -962,7 +1003,11 @@
         uFloatK: U('uFloatK'),
         uHeadE: U('uHeadE'),
         uWiden: U('uWiden'),
+        uFlatPlane: U('uFlatPlane'),
+        uUnlit: U('uUnlit'),
         uCutoff: U('uCutoff'),
+        uAlpha: U('uAlpha'),
+        uEyeStyle: U('uEyeStyle'),
         uEyeMode: U('uEyeMode'),
         uEyeShift: U('uEyeShift'),
         uEyeAt: U('uEyeAt'),
@@ -1000,6 +1045,10 @@
       gl.uniform3f(U('uFloatK'), 0, 0, 1);
       gl.uniform1i(U('uShellMap'), 3);
       gl.uniform1f(U('uShellOn'), 0);
+      gl.uniform1f(U('uFlatPlane'), 0);
+      gl.uniform1f(U('uUnlit'), 0);
+      gl.uniform1f(U('uAlpha'), 1);
+      gl.uniform1f(U('uEyeStyle'), 0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.SCISSOR_TEST);
@@ -1249,13 +1298,19 @@
       };
       bind(m);
       gl.uniform1f(loc.uBackPass, 0);
+      gl.uniform1f(loc.uFlatPlane, 0);
+      gl.uniform1f(loc.uUnlit, 0);
+      gl.uniform1f(loc.uAlpha, 1);
       gl.uniform1f(loc.uHang, 0);
       gl.uniform3f(loc.uRamp, 0, 0, 0);
+      gl.uniform3f(loc.uSide, 0, 0, 0);
+      gl.uniform3f(loc.uFloatK, 0, 0, 1);
+      gl.uniform1f(loc.uShellOn, 0);
       const fx = av.fx;
       const [yaw, pitch] = av.headPose();
       const lk = rig.locks;
       // swing angle from how far the locks trail the head, softly capped at maxSwing
-      const swing = lk ? lk.maxSwing * Math.tanh(((av.lockYaw - yaw) * DEG * lk.swing) / lk.maxSwing) : 0;
+      const swing = lk && lk.maxSwing > 0 ? lk.maxSwing * Math.tanh(((av.lockYaw - yaw) * DEG * lk.swing) / lk.maxSwing) : 0;
       gl.uniform1f(loc.uSwing, swing);
       gl.uniform3fv(loc.uStraight, lk?.straighten ?? [0.5, 1, 0]);
       gl.uniform3fv(loc.uLockW, lk?.width ?? [1, 0, 1]);
@@ -1297,20 +1352,25 @@
       // Expressions reshape the eyes (needs their measured size, see eyeGeometry()).
       const geo = eyes && av.eyeGeo;
       const form = !!geo && (fx.lid < 0.999 || fx.bend > 0.001 || fx.cut > 0.001);
+      const eyeStyle = av.getAttribute('eye-style') || rig.eyes?.style || 'solid';
+      const wuwaEyes = eyeMode === 2 && !!geo && eyeStyle === 'wuwa';
       gl.uniform1f(loc.uForm, form ? 1 : 0);
+      gl.uniform1f(loc.uEyeStyle, wuwaEyes ? 1 : 0);
       const lights = eyeMode === 2 ? eyeLights(rig.eyes) : [1, 1];
       const tints = eyeMode === 2 ? eyeTints(rig.eyes) : [null, null];
+      if (form || wuwaEyes) {
+        const size = eyeMode === 2 && rig.eyes.at ? rig.eyes.scale || 1 : 1;
+        gl.uniform4fv(loc.uEyeL, geo.L);
+        gl.uniform4fv(loc.uEyeR, geo.R);
+        gl.uniform1f(loc.uPx, (1 + 2 * bleedOf(rig)) / w / size / zoomOf(rig));
+      }
       if (form) {
         // per eye: the tint, else its own color (sprite) or the iris color (mask), scaled by light
         const col = (k) =>
           tints[k] ? tints[k].map((c) => c / 255) : (eyeMode === 2 ? geo.colors[k] : rig.eyes.iris.map((c) => c / 255)).map((c) => Math.min(1, c * lights[k]));
-        const size = eyeMode === 2 && rig.eyes.at ? rig.eyes.scale || 1 : 1;
         gl.uniform3f(loc.uFormK, Math.max(0, fx.lid), clamp(fx.bend, [0, 1.3]), clamp(fx.cut, [0, 1.2]));
-        gl.uniform4fv(loc.uEyeL, geo.L);
-        gl.uniform4fv(loc.uEyeR, geo.R);
         gl.uniform3fv(loc.uEyeColL, col(0));
         gl.uniform3fv(loc.uEyeColR, col(1));
-        gl.uniform1f(loc.uPx, (1 + 2 * bleedOf(rig)) / w / size / zoomOf(rig));
       }
       if (eyes) {
         gl.uniform2f(loc.uEyeShift, av.ex, av.ey);
@@ -1336,6 +1396,38 @@
         gl.uniform1f(loc.uDz, dz);
         gl.uniform1f(loc.uEyeMode, withEyes ? eyeMode : 0);
       };
+
+      // Stage 1: backExtra (floating rear halo, hairpin, ribbons) on a rigid flat plane, isolated
+      // from backShell outline sampling.
+      if (av.backExtraTex) {
+        const be = rig.backExtra;
+        const lagYaw = be?.lag > 0 ? yaw + (av.backExtraYaw - yaw) * Math.min(1, be.lag / 0.15) : yaw;
+        const beRot = lagYaw === yaw ? rot : headMatrix(rig, lagYaw, pitch);
+        if (beRot !== rot) {
+          const [bsx, bsy] = outlineStretch(rig, beRot);
+          bsx[2] *= fill;
+          bsx[3] *= fill;
+          bsy[2] *= fill;
+          bsy[3] *= fill;
+          gl.uniformMatrix3fv(loc.uRot, false, toColumnMajor(beRot));
+          gl.uniform4fv(loc.uSX, bsx);
+          gl.uniform4fv(loc.uSY, bsy);
+        }
+        gl.disable(gl.DEPTH_TEST);
+        gl.depthMask(false);
+        gl.uniform1f(loc.uCutoff, 0.002);
+        gl.uniform1f(loc.uFlatPlane, 1);
+        gl.uniform1f(loc.uUnlit, be?.unlit === false ? 0 : 1);
+        layer(av.backExtraTex, rig.backExtraDepth ?? -0.14, false);
+        gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+        gl.uniform1f(loc.uFlatPlane, 0);
+        gl.uniform1f(loc.uUnlit, 0);
+        if (beRot !== rot) {
+          gl.uniformMatrix3fv(loc.uRot, false, toColumnMajor(rot));
+          gl.uniform4fv(loc.uSX, sx);
+          gl.uniform4fv(loc.uSY, sy);
+        }
+      }
 
       // Back hair (+ bun): sits behind the face, so it drifts the other way when she turns
       // and the face slides across it. Painted first, no depth.
@@ -1429,6 +1521,30 @@
         gl.uniform3f(loc.uRamp, 0, 0, 0);
         gl.uniform3f(loc.uSide, 0, 0, 0);
         gl.uniform3f(loc.uFloatK, 0, 0, 1);
+      }
+
+      // Stage 6: frontExtra (translucent veil or anchored crown/horns/ornaments) over front hair.
+      if (av.frontExtraTex) {
+        const fe = rig.frontExtra;
+        const isVeil = fe?.mode === 'veil';
+        gl.disable(gl.DEPTH_TEST);
+        gl.depthMask(false);
+        gl.uniform1f(loc.uCutoff, 0.002);
+        gl.uniform1f(loc.uAlpha, fe?.opacity ?? 1.0);
+        layer(av.frontExtraTex, rig.frontExtraDepth ?? 0.085, false);
+        if (isVeil) {
+          gl.uniform1f(loc.uHang, 1);
+          gl.uniform1f(loc.uSwing, swing * (fe?.swingScale ?? 0.65));
+        } else {
+          const r = fe?.ramp ?? rig.hairRamp ?? [0.25, 0.55];
+          gl.uniform1f(loc.uHang, 0);
+          gl.uniform3f(loc.uRamp, r[0], r[1], rig.backDepth ?? -0.08);
+        }
+        gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+        gl.uniform1f(loc.uAlpha, 1);
+        gl.uniform1f(loc.uHang, 0);
+        gl.uniform3f(loc.uRamp, 0, 0, 0);
+        gl.uniform1f(loc.uSwing, swing);
       }
 
       // Viewport (0,0) is the bottom-left of the GL canvas.
@@ -1664,7 +1780,7 @@
     }
 
     static get observedAttributes() {
-      return ['pose', 'idle', 'src', 'eyes', 'hair', 'back', 'rig', 'pack', 'track', 'expression', 'blink'];
+      return ['pose', 'idle', 'src', 'eyes', 'hair', 'back', 'back-extra', 'front-extra', 'eye-style', 'rig', 'pack', 'track', 'expression', 'blink'];
     }
 
     constructor() {
@@ -1677,6 +1793,7 @@
       this.yaw = this.pitch = this.vy = this.vp = 0;
       this.ex = this.ey = this.vex = this.vey = 0;
       this.lockYaw = this.vLock = 0; // the side locks trail the head yaw
+      this.backExtraYaw = this.vBackExtra = 0; // rear ornaments trail with optional lag spring
       this.following = false; // looking at the pointer (else resting at the idle pose)
       // expression + playing actions (one clip per layer, see LAYERS) → this.fx, the current
       // value of every channel
@@ -1693,6 +1810,8 @@
       this.shellMap = null;
       this.shellMapFor = null;
       this.backTex = null;
+      this.backExtraTex = null;
+      this.frontExtraTex = null;
       this.onEnter = (e) => this.lookAt(e.clientX, e.clientY);
       this.onMove = (e) => this.lookAt(e.clientX, e.clientY);
       this.onLeave = () => this.rest();
@@ -1741,6 +1860,8 @@
         this.vy = this.vp = this.vex = this.vey = 0;
         this.lockYaw = this.yaw;
         this.vLock = 0;
+        this.backExtraYaw = this.yaw;
+        this.vBackExtra = 0;
       }
       this.style.setProperty('--bot-avatar-bleed', `${(bleedOf(r) * 100).toFixed(2)}%`);
       this.resize();
@@ -1766,7 +1887,8 @@
     attributeChangedCallback(name) {
       if (!this.isConnected) return;
       if (name === 'rig' || name === 'pack') this.reset();
-      else if (['src', 'eyes', 'hair', 'back'].includes(name)) this.load();
+      else if (['src', 'eyes', 'hair', 'back', 'back-extra', 'front-extra'].includes(name)) this.load();
+      if (name === 'eye-style') renderer?.draw(this);
       if (name === 'track') {
         this.unbindTracking();
         this.bindTracking();
@@ -1814,6 +1936,8 @@
       const eyes = attr('eyes', 'eyes');
       const hair = attr('hair', 'hair');
       const back = attr('back', 'back');
+      const backExtra = attr('back-extra', 'backExtra');
+      const frontExtra = attr('front-extra', 'frontExtra');
       if (!src) return;
       const token = (this.loading = {});
       try {
@@ -1821,9 +1945,11 @@
         const optional = (url) => (url ? r.texture(url).catch(() => null) : null);
         const tex = await Promise.all([
           r.texture(src),
-          optional(eyes), // no eye layer → head turn only
-          optional(hair), // no front-hair layer → no bangs parallax
-          optional(back), // no back layer → src is the whole head
+          optional(eyes),       // no eye layer → head turn only
+          optional(hair),       // no front-hair layer → no bangs parallax
+          optional(back),       // no back layer → src is the whole head
+          optional(backExtra),  // no rear floating extra → skip backExtra pass
+          optional(frontExtra), // no front translucent/crown extra → skip frontExtra pass
         ]);
         // where the eyes are, for the expressions (nothing to wait for the second time)
         const floatTex = this.config.hairFloat && tex[2] ? await r.floatMap(src, this.config.hairFloat[0]) : null;
@@ -1831,7 +1957,7 @@
         const shellMap = rig.backShell && tex[3] ? await r.shellMap(back, rig) : null;
         const eyeGeo = tex[1] && this.config.eyes ? await r.eyeGeometry(eyes, this.config.eyes.mode === 'sprite' ? 2 : 1) : null;
         if (token !== this.loading) return; // superseded by a newer load
-        [this.tex, this.eyesTex, this.hairTex, this.backTex] = tex;
+        [this.tex, this.eyesTex, this.hairTex, this.backTex, this.backExtraTex, this.frontExtraTex] = tex;
         this.eyeGeo = eyeGeo;
         this.floatTex = floatTex;
         this.shellMap = shellMap;
@@ -1882,6 +2008,8 @@
       this.vy = this.vp = this.vex = this.vey = 0;
       this.lockYaw = this.headPose()[0];
       this.vLock = 0;
+      this.backExtraYaw = this.lockYaw;
+      this.vBackExtra = 0;
       renderer?.draw(this);
     }
 
@@ -1934,13 +2062,21 @@
       const steps = Math.max(1, Math.ceil(dt / (1 / 240)));
       const h = dt / steps;
       const [hy, hp] = this.headTarget();
+      const hasBackExtraLag = (this.config.backExtra?.lag ?? 0) > 0;
       for (let i = 0; i < steps; i++) {
         [this.yaw, this.vy] = spring(this.yaw, this.vy, hy, HEAD_SPRING, h);
         [this.pitch, this.vp] = spring(this.pitch, this.vp, hp, HEAD_SPRING, h);
         const [ex, ey] = this.eyeTarget();
         [this.ex, this.vex] = spring(this.ex, this.vex, ex, EYE_SPRING, h);
         [this.ey, this.vey] = spring(this.ey, this.vey, ey, EYE_SPRING, h);
-        [this.lockYaw, this.vLock] = spring(this.lockYaw, this.vLock, this.headPose()[0], LOCK_SPRING, h);
+        const headYawNow = this.headPose()[0];
+        [this.lockYaw, this.vLock] = spring(this.lockYaw, this.vLock, headYawNow, LOCK_SPRING, h);
+        if (hasBackExtraLag) {
+          [this.backExtraYaw, this.vBackExtra] = spring(this.backExtraYaw, this.vBackExtra, headYawNow, BACK_EXTRA_SPRING, h);
+        } else {
+          this.backExtraYaw = headYawNow;
+          this.vBackExtra = 0;
+        }
       }
       const [ex, ey] = this.eyeTarget();
       const done =
@@ -1954,7 +2090,8 @@
         Math.abs(this.vex) < 1e-4 &&
         Math.abs(this.vey) < 1e-4 &&
         Math.abs(this.lockYaw - this.yaw) < 0.05 &&
-        Math.abs(this.vLock) < 0.2;
+        Math.abs(this.vLock) < 0.2 &&
+        (!hasBackExtraLag || (Math.abs(this.backExtraYaw - this.yaw) < 0.05 && Math.abs(this.vBackExtra) < 0.2));
       if (done) {
         this.yaw = hy;
         this.pitch = hp;
@@ -1962,6 +2099,8 @@
         this.vy = this.vp = this.vex = this.vey = 0;
         this.lockYaw = this.yaw;
         this.vLock = 0;
+        this.backExtraYaw = this.yaw;
+        this.vBackExtra = 0;
       }
       return done;
     }
@@ -2092,24 +2231,44 @@
       this.layers[layer] = { clip, t, end: clipDuration(clip), from: this.computeFx(['expr']), done() {} };
       this.fx = this.computeFx();
       this.lockYaw = this.headPose()[0];
+      this.backExtraYaw = this.lockYaw;
       renderer?.draw(this);
     }
   }
 
   // Every attribute is also a string property (el.rig = 'mine', el.pose = [10, -5]), so
   // frameworks that prefer setting properties (React 19, Vue) just work. null removes it.
-  const REFLECTED = ['rig', 'pack', 'track', 'pose', 'idle', 'src', 'eyes', 'hair', 'back', 'fallback', 'expression', 'blink'];
-  for (const name of REFLECTED)
+  const REFLECTED_ATTRS = {
+    rig: 'rig',
+    pack: 'pack',
+    track: 'track',
+    pose: 'pose',
+    idle: 'idle',
+    src: 'src',
+    eyes: 'eyes',
+    hair: 'hair',
+    back: 'back',
+    backExtra: 'back-extra',
+    frontExtra: 'front-extra',
+    eyeStyle: 'eye-style',
+    fallback: 'fallback',
+    expression: 'expression',
+    blink: 'blink',
+  };
+  const REFLECTED = Object.keys(REFLECTED_ATTRS);
+  for (const name of REFLECTED) {
+    const attr = REFLECTED_ATTRS[name];
     Object.defineProperty(BotAvatar.prototype, name, {
       configurable: true,
       get() {
-        return this.getAttribute(name);
+        return this.getAttribute(attr);
       },
       set(v) {
-        if (v == null || v === false) this.removeAttribute(name);
-        else this.setAttribute(name, Array.isArray(v) ? v.join(' ') : String(v));
+        if (v == null || v === false) this.removeAttribute(attr);
+        else this.setAttribute(attr, Array.isArray(v) ? v.join(' ') : String(v));
       },
     });
+  }
 
   function dropUnused(layers) {
     if (!renderer) return;

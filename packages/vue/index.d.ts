@@ -1,7 +1,7 @@
 import type { DefineComponent, Plugin, Ref } from 'vue';
-import type { AvatarAction, AvatarClip, AvatarExpression, AvatarPack, AvatarTrack, BotAvatarElement } from '@bot-avatar/core';
+import type { AvatarAction, AvatarClip, AvatarExpression, AvatarEyeStyle, AvatarPack, AvatarRig, AvatarTrack, BotAvatarElement, WuwaRig } from '@bot-avatar/core';
 
-export type { AvatarAction, AvatarClip, AvatarExpression, AvatarPack, AvatarTrack, BotAvatarElement } from '@bot-avatar/core';
+export type { AvatarAction, AvatarClip, AvatarExpression, AvatarEyeStyle, AvatarPack, AvatarRig, AvatarTrack, BotAvatarElement, WuwaRig } from '@bot-avatar/core';
 
 export interface BotAvatarProps {
   /** An avatar pack object (from the playground maker) or the URL of its .json. */
@@ -22,6 +22,9 @@ export interface BotAvatarProps {
   eyes?: string;
   hair?: string;
   back?: string;
+  backExtra?: string;
+  frontExtra?: string;
+  eyeStyle?: AvatarEyeStyle | (string & {});
   fallback?: string;
 }
 

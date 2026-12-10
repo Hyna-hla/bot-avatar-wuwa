@@ -3,18 +3,32 @@
 //   import '@bot-avatar/vue'       → <BotAvatar> for Vue 3
 //   import '@bot-avatar/react'     → <BotAvatar> for React 18 / 19
 
+/** Eye rendering style: 'wuwa' adds gradient + micro-parallax catchlights; 'solid' is the v1 default. */
+export type AvatarEyeStyle = 'wuwa' | 'solid';
+
+/** Extended rig fields for v2 6-layer avatars (backward-compatible with v1 rigs). */
+export interface WuwaRig {
+  backExtraDepth?: number;
+  backExtra?: { lag?: number; unlit?: boolean };
+  frontExtraDepth?: number;
+  frontExtra?: { mode?: 'veil' | 'crown'; opacity?: number; swingScale?: number; ramp?: [number, number] };
+  extraExtent?: number;
+  eyes?: { style?: AvatarEyeStyle; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
 /** A rig: head shape, bumps, side locks, eye range… (see docs/en/rig.md). */
-export type AvatarRig = Record<string, unknown>;
+export type AvatarRig = WuwaRig;
 
 /** One avatar in one JSON file, made by the playground's maker / @bot-avatar/maker. */
 export interface AvatarPack {
   format: 'bot-avatar-pack';
-  version: number;
+  version: 1 | 2 | (number & {});
   name?: string;
   created?: string;
   rig: AvatarRig;
   /** Image URLs (usually WebP data URLs). */
-  layers: { face: string; back?: string; hair?: string; eyes?: string; flat?: string };
+  layers: { face: string; back?: string; hair?: string; eyes?: string; backExtra?: string; frontExtra?: string; flat?: string };
   meta?: {
     skin?: [number, number, number];
     dark?: [number, number, number];
@@ -72,6 +86,9 @@ export interface BotAvatarElement extends HTMLElement {
   eyes: string | null;
   hair: string | null;
   back: string | null;
+  backExtra: string | null;
+  frontExtra: string | null;
+  eyeStyle: AvatarEyeStyle | (string & {}) | null;
   fallback: string | null;
   /** Held expression; switching goes through a blink. null = 'neutral'. */
   expression: AvatarExpression | (string & {}) | null;

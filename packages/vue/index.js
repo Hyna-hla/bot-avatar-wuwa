@@ -14,6 +14,7 @@ import '@bot-avatar/core';
 
 const { defineComponent, h, ref, watch, onUnmounted, toRaw } = Vue;
 const ATTRS = ['track', 'expression', 'blink', 'src', 'eyes', 'hair', 'back', 'fallback'];
+const KEBAB_ATTRS = { backExtra: 'back-extra', frontExtra: 'front-extra', eyeStyle: 'eye-style' };
 let seq = 0;
 
 const core = () => (typeof window !== 'undefined' ? window.BotAvatar : undefined);
@@ -40,6 +41,9 @@ export const BotAvatar = defineComponent({
     eyes: { type: String, default: undefined },
     hair: { type: String, default: undefined },
     back: { type: String, default: undefined },
+    backExtra: { type: String, default: undefined },
+    frontExtra: { type: String, default: undefined },
+    eyeStyle: { type: String, default: undefined },
     fallback: { type: String, default: undefined },
   },
   emits: ['load'],
@@ -74,6 +78,7 @@ export const BotAvatar = defineComponent({
       if (rig) attrs['^rig'] = rig;
       if (typeof props.pack === 'string') attrs['^pack'] = props.pack;
       for (const k of ATTRS) if (props[k] != null) attrs['^' + k] = props[k];
+      for (const [prop, attr] of Object.entries(KEBAB_ATTRS)) if (props[prop] != null) attrs['^' + attr] = props[prop];
       for (const k of ['pose', 'idle']) if (props[k] != null) attrs['^' + k] = Array.isArray(props[k]) ? props[k].join(' ') : props[k];
       return h('bot-avatar', attrs);
     };
