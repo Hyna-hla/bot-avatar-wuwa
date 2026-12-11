@@ -376,11 +376,14 @@
       }
     }
     // Stray marks (a watermark in a corner, specks): keep the head and whatever is big.
-    const solid = mapMask(n, (i) => img.a[i] > 0.5);
+    // For already-transparent PNG inputs (such as translucent veils or floating halos), use a
+    // low alpha threshold so semi-transparent regions (e.g. alpha 0.4–0.86) are preserved intact.
+    const solid = mapMask(n, (i) => img.a[i] > (transparent ? 0.05 : 0.5));
     const { lab: lb, comps } = label(solid, w, h);
     if (!comps.length) throw new Error('图里没有找到角色（整张都是背景？）');
     const big = Math.max(...comps.map((c) => c.area));
-    const keepIds = new Set(comps.filter((c) => c.area >= 0.02 * big).map((c) => c.id));
+    const minShare = transparent ? 0.001 : 0.02;
+    const keepIds = new Set(comps.filter((c) => c.area >= minShare * big).map((c) => c.id));
     const keep = dilate(mapMask(n, (i) => keepIds.has(lb[i])), w, h, 3);
     for (let i = 0; i < n; i++) if (!keep[i]) img.a[i] = 0;
     return img;
@@ -564,9 +567,10 @@
   // silhouette is cheap, poking out of it is expensive.
   // ---------------------------------------------------------------------------
   function fitSkull(alpha, w, fcx, fcy, faceW) {
+    const safeFaceW = Math.max(Number.isFinite(faceW) && faceW > 0 ? faceW : w * 0.35, 4);
     const S = 256, k = w / S;
     const sil = downAlpha(alpha, w, S);
-    const ox = fcx / k, oy = fcy / k, fw = faceW / k;
+    const ox = fcx / k, oy = fcy / k, fw = safeFaceW / k;
     const N = 180;
     const R = new Float32Array(N), dxs = new Float32Array(N), dys = new Float32Array(N);
     for (let j = 0; j < N; j++) {
@@ -606,7 +610,146 @@
           if (!best || loss < best.loss) best = { loss, cx: ox, cy, rx, ry };
         }
       }
+    if (!best || !Number.isFinite(best.rx) || best.rx <= 0) {
+      return { cx: fcx, cy: fcy, rx: safeFaceW * 0.55, ry: safeFaceW * 0.5 };
+    }
     return { cx: best.cx * k, cy: best.cy * k, rx: best.rx * k, ry: best.ry * k };
+  }
+
+  // ---------------------------------------------------------------------------
+  // WuWa 6-layer edge decontamination, multi-tone root fusion & rig presets
+  // ---------------------------------------------------------------------------
+  function edtBleed(img, opts = {}) {
+    const { w, h } = img, n = w * h;
+    const rimPx = opts.rimPx ?? 3;
+    const solidAlpha = opts.solidAlpha ?? 0.98;
+    const hasAny = (m) => {
+      for (let i = 0; i < m.length; i++) if (m[i]) return true;
+      return false;
+    };
+    let donor;
+    if (opts.preserveTranslucentInterior) {
+      const nonZero = mapMask(n, (i) => img.a[i] > 0.05);
+      if (!hasAny(nonZero)) return img;
+      donor = erode(nonZero, w, h, rimPx);
+      if (!hasAny(donor)) donor = erode(nonZero, w, h, 1);
+      if (!hasAny(donor)) donor = nonZero;
+    } else {
+      donor = erode(mapMask(n, (i) => img.a[i] >= solidAlpha), w, h, Math.max(1, rimPx - 1));
+      if (!hasAny(donor)) donor = mapMask(n, (i) => img.a[i] >= 0.5);
+    }
+    if (!hasAny(donor)) return img;
+    const { d2, near } = edt(donor, w, h);
+    const maxD2 = (rimPx + 3) * (rimPx + 3);
+    for (let i = 0; i < n; i++) {
+      if (img.a[i] > 0 && !donor[i] && d2[i] <= maxD2) {
+        const j = near[i];
+        img.r[i] = img.r[j];
+        img.g[i] = img.g[j];
+        img.b[i] = img.b[j];
+      }
+    }
+    return img;
+  }
+
+  function multiToneGrow(F, BG, faceL, seed, eyeGuard, opts = {}) {
+    const { w, h } = F, n = w * h;
+    if (!seed.some(Boolean)) return new Uint8Array(seed);
+    const reach = opts.reachPx ?? Math.round(24 * (w / 1024));
+    const seedDeMax = opts.seedDeMax ?? 18;
+    const bgDeMax = opts.bgDeMax ?? 22;
+    const PF = labPlanes(F);
+    const PBG = BG ? labPlanes(BG) : null;
+    const { d2, near } = edt(seed, w, h);
+    const reach2 = reach * reach;
+    const candG = mapMask(n, (i) => {
+      if (seed[i]) return true;
+      if (d2[i] > reach2 || F.a[i] < 0.3) return false;
+      if (faceL && faceL.a[i] > 0.5) return false;
+      if (eyeGuard && eyeGuard[i]) return false;
+      const j = near[i];
+      const c = [PF.L[j], PF.A[j], PF.B[j]];
+      return dE(PF, i, c) < seedDeMax && (!BG || BG.a[i] < 0.5 || dE(PBG, i, c) < bgDeMax);
+    });
+    const { lab: lbG } = label(candG, w, h);
+    const okG = new Set();
+    for (let i = 0; i < n; i++) if (seed[i] && lbG[i]) okG.add(lbG[i]);
+    return mapMask(n, (i) => okG.has(lbG[i]));
+  }
+
+  function applyWuwaPreset(rig, preset, ctx = {}) {
+    if (!rig || typeof rig !== 'object') return rig;
+    const round4 = (v) => +(v.toFixed(4));
+    const rx = rig.head?.rx ?? 0.25;
+    if (ctx.extraExtent && round4(ctx.extraExtent) > 0.5) {
+      rig.extraExtent = round4(ctx.extraExtent);
+    }
+    if (!preset) {
+      if (ctx.eyeStyle && rig.eyes) rig.eyes.style = ctx.eyeStyle;
+      if (ctx.frontExtraMode || ctx.frontExtraOpacity != null) {
+        rig.frontExtra = {
+          ...(rig.frontExtra || {}),
+          mode: ctx.frontExtraMode ?? rig.frontExtra?.mode ?? 'crown',
+          opacity: round4(ctx.frontExtraOpacity ?? rig.frontExtra?.opacity ?? 1),
+        };
+      }
+      return rig;
+    }
+
+    rig.hairSide = [0.26, 0.38];
+    if (rig.eyes) rig.eyes.style = ctx.eyeStyle ?? rig.eyes.style ?? 'wuwa';
+
+    switch (preset) {
+      case 'veil-drape':
+        rig.frontExtraDepth = round4(0.23 * rx);
+        rig.frontExtra = {
+          mode: ctx.frontExtraMode ?? 'veil',
+          opacity: round4(ctx.frontExtraOpacity ?? 0.86),
+          swingScale: 0.65,
+        };
+        break;
+      case 'short-no-locks':
+        if (rig.locks) {
+          rig.locks.swing = 0;
+          rig.locks.maxSwing = 0;
+          if (Array.isArray(rig.locks.width)) rig.locks.width[0] = 1;
+        }
+        if (ctx.frontExtraMode || ctx.frontExtraOpacity != null) {
+          rig.frontExtra = {
+            mode: ctx.frontExtraMode ?? 'crown',
+            opacity: round4(ctx.frontExtraOpacity ?? 1),
+          };
+        }
+        break;
+      case 'spiral-locks':
+        if (rig.locks) {
+          rig.locks.swing = 0.38;
+          rig.locks.maxSwing = 0.15;
+        }
+        rig.frontExtra = {
+          mode: ctx.frontExtraMode ?? 'crown',
+          opacity: round4(ctx.frontExtraOpacity ?? 1),
+        };
+        break;
+      case 'tall-ponytail':
+        rig.backExtraDepth = round4(-0.41 * rx);
+        rig.backExtra = { lag: 0.14, unlit: true };
+        rig.frontExtra = {
+          mode: ctx.frontExtraMode ?? 'crown',
+          opacity: round4(ctx.frontExtraOpacity ?? 1),
+        };
+        break;
+      case 'tall-bun':
+        rig.backExtraDepth = round4(-0.38 * rx);
+        rig.backExtra = { lag: 0.08, unlit: true };
+        rig.frontExtra = {
+          mode: ctx.frontExtraMode ?? 'crown',
+          opacity: round4(ctx.frontExtraOpacity ?? 1),
+        };
+        if (rig.locks) rig.locks.swing = 0.25;
+        break;
+    }
+    return rig;
   }
 
   // ---------------------------------------------------------------------------
@@ -1447,8 +1590,8 @@
     // don't match. Zoom the drawing (rig.zoom, done in the renderer) to Rin's face width; leave
     // it within 4%, and never past the box (the drawing's larger side at most the box's width).
     const faceUV = D(fw);
-    const want = FACE_TARGET / faceUV;
-    const zoom = Math.abs(want - 1) < 0.04 ? 1 : Math.min(Math.max(want, 0.8), 1 / FILL);
+    const want = FACE_TARGET / Math.max(faceUV, 1e-4);
+    const zoom = Math.abs(want - 1) < 0.04 ? 1 : Math.min(Math.max(want, 0.8), 1.35);
     // eyes
     let eyeRig = null, eyeY = null, eyeH = null, eyeL = null, eyeR = null, eyeMeta = null;
     if (pair) {
@@ -1600,6 +1743,14 @@
     });
     if (!rig.eyes) delete rig.eyes;
     if (rig.zoom === 1) delete rig.zoom;
+    if (opts.preset || opts.eyeStyle || opts.frontExtraMode || opts.frontExtraOpacity != null) {
+      applyWuwaPreset(rig, opts.preset || null, {
+        eyeStyle: opts.eyeStyle,
+        frontExtraMode: opts.frontExtraMode,
+        frontExtraOpacity: opts.frontExtraOpacity,
+      });
+    }
+    const version = opts.preset || opts.eyeStyle === 'wuwa' ? 2 : 1;
 
     if (opts.debug) {
       const show = (m, color = [255, 255, 255]) => {
@@ -1631,7 +1782,7 @@
 
     return {
       format: 'bot-avatar-pack',
-      version: 1,
+      version,
       name: opts.name || '',
       created: new Date().toISOString(),
       rig,
@@ -1643,13 +1794,16 @@
 
   window.AvatarMaker = {
     build,
+    edtBleed,
+    multiToneGrow,
+    applyWuwaPreset,
     prompts: window.AVATAR_PROMPTS,
     // shared image/geometry toolkit used by avatar-layers.js
     _lib: {
       WORK, OUT, FILL, FACE_TARGET, EYE_TARGET,
       clamp01, smoothstep, edt, mapMask, dilate, erode, open, close, blur, label, fillHoles,
       lab, labPlanes, dE, median, canvas, rasterize, key, despill, bbox, downAlpha, findAlignment, warp,
-      dominantColor, fitSkull,
+      dominantColor, fitSkull, edtBleed, multiToneGrow, applyWuwaPreset,
     },
   };
 })();

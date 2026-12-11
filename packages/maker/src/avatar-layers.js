@@ -18,7 +18,7 @@
     WORK, OUT, FILL, FACE_TARGET, EYE_TARGET,
     clamp01, smoothstep, edt, mapMask, dilate, erode, open, close, blur, label, fillHoles,
     lab, labPlanes, dE, median, canvas, rasterize, key, despill, bbox, warp,
-    dominantColor, fitSkull,
+    dominantColor, fitSkull, edtBleed, multiToneGrow, applyWuwaPreset,
   } = window.AvatarMaker._lib;
 
   // Straight colors + alpha averaged down to S×S (premultiplied while averaging).
@@ -158,6 +158,10 @@
   }
 
   const loadLayer = async (src) => decontaminate(despill(key(await rasterize(src))));
+  const loadExtraLayer = async (src) => {
+    const img = despill(key(await rasterize(src)));
+    return edtBleed(img, { preserveTranslucentInterior: !img.bg });
+  };
   const blank = (w, h) => ({ w, h, r: new Float32Array(w * h), g: new Float32Array(w * h), b: new Float32Array(w * h), a: new Float32Array(w * h) });
   const near = (F, X, i) => X.a[i] > 0.5 && Math.max(Math.abs(X.r[i] - F.r[i]), Math.abs(X.g[i] - F.g[i]), Math.abs(X.b[i] - F.b[i])) < 40;
   const areas = (m, w, h, min = 150) => {
@@ -564,11 +568,49 @@
     return { pair, eyeCore, eyesL, spec };
   }
 
+  function taperFrontHairAtEars(hairAlpha, grownOnlyMask, face, fb, w, h) {
+    const n = w * h;
+    if (fb.w <= 0) return;
+    const round = open(face, w, h, Math.max(1, Math.round(0.1 * fb.w)));
+    const { comps } = label(mapMask(n, (i) => face[i] && !round[i]), w, h);
+    const fcx = (fb.x0 + fb.x1) / 2;
+    const ears = comps.filter((c) => {
+      const beside = c.cx < fb.x0 + 0.15 * fb.w || c.cx > fb.x1 - 0.15 * fb.w;
+      const level = c.cy > fb.y0 + 0.25 * fb.h && c.cy < fb.y0 + 0.9 * fb.h;
+      const compact = c.area / Math.max(1, (c.x1 - c.x0) * (c.y1 - c.y0)) > 0.3;
+      return c.area > n * 0.0004 && c.area < n * 0.03 && beside && level && compact;
+    });
+    if (!ears.length) return;
+    const cut = new Float32Array(n);
+    const reachUp = Math.round(110 * (w / 1024));
+    for (const ear of ears) {
+      const earCx = (ear.x0 + ear.x1) / 2;
+      const isLeft = ear.cx < fcx;
+      const yStart = Math.max(0, ear.y0 - reachUp);
+      const yEnd = Math.min(h - 1, ear.y1 + 6);
+      for (let y = yStart; y <= yEnd; y++) {
+        const dx = 0.7 * Math.max(0, ear.y0 - y);
+        const row = y * w;
+        if (isLeft) {
+          const lim = earCx - dx;
+          for (let x = 0; x < w && x < lim; x++) cut[row + x] = 1;
+        } else {
+          const lim = Math.max(0, Math.ceil(earCx + dx));
+          for (let x = lim; x < w; x++) cut[row + x] = 1;
+        }
+      }
+    }
+    const soft = blur(cut, w, h, 2);
+    for (let i = 0; i < n; i++) {
+      if (grownOnlyMask[i]) hairAlpha[i] *= 1 - soft[i];
+    }
+  }
+
   // Extract crisp front hair (bangs + side locks) directly from ① (F) by comparing ① against the
   // composite of `back` + `faceL` (+ `eyesL`), so AI never has to redraw floating front hair.
   // Accessories already present in `back` (flower crowns, gold chains, ribbons, earrings) match ①
   // and stay exclusively in `back` with zero duplication.
-  function extractFrontHair(F, back, faceL, eyesL, eyeCore, pair, face, fb, skin) {
+  function extractFrontHair(F, back, faceL, eyesL, eyeCore, pair, face, fb, skin, extraBlock = null) {
     const { w, h } = F, n = w * h;
     const BG = blank(w, h);
     for (let i = 0; i < n; i++) {
@@ -601,7 +643,7 @@
     const faceThresh = Math.max(5.5, Math.min(9.5, chinNoise * 2.5 + 3.2));
 
     const raw = mapMask(n, (i) => {
-      if (F.a[i] < 0.5 || eyeGuard[i]) return false;
+      if (F.a[i] < 0.5 || eyeGuard[i] || (extraBlock && extraBlock[i])) return false;
       if (BG.a[i] < 0.5) return !(nearFace[i] && dE(PF, i, skinLab) < 5);
       if (faceL.a[i] > 0.5) {
         const d = dF_BG(i);
@@ -629,33 +671,18 @@
     for (let i = 0; i < n; i++) if (seedCore[i] && lbRaw[i]) okRaw.add(lbRaw[i]);
     const seed = mapMask(n, (i) => okRaw.has(lbRaw[i]));
 
-    // Grow ~24px into adjacent matching hair (never into face, eyes, or contrasting accessories
-    // like crowns/chains) so the upper root of bangs blends smoothly into back hair when turning.
-    const hairDom = dominantColor(F, (i) => seed[i] && F.a[i] > 0.99);
-    const hairLab = hairDom ? lab(...hairDom.color) : null;
-    const reach = Math.round(24 * (w / 1024));
-    let grown = new Uint8Array(seed);
-    if (hairLab) {
-      const nearSeed = dilate(seed, w, h, reach);
-      const candG = mapMask(n, (i) => {
-        if (seed[i]) return true;
-        if (!nearSeed[i] || F.a[i] < 0.3 || faceL.a[i] > 0.5 || eyeGuard[i]) return false;
-        return dE(PF, i, hairLab) < 20 && (BG.a[i] < 0.5 || dE(PBG, i, hairLab) < 22);
-      });
-      const { lab: lbG } = label(candG, w, h);
-      const okG = new Set();
-      for (let i = 0; i < n; i++) if (seed[i] && lbG[i]) okG.add(lbG[i]);
-      grown = mapMask(n, (i) => okG.has(lbG[i]));
-
-      // Allow bang tips that graze the top of an eye in ① to stay on top of the drawn eye
-      if (pair && eyesL) {
-        const nearBangs = dilate(seed, w, h, 4);
-        const PE = labPlanes(eyesL);
-        for (let i = 0; i < n; i++) {
-          if (!eyeGuard[i] || !nearBangs[i] || F.a[i] < 0.5) continue;
-          const dEye = eyesL.a[i] > 0.5 ? Math.hypot(PF.L[i] - PE.L[i], PF.A[i] - PE.A[i], PF.B[i] - PE.B[i]) : 99;
-          if (dE(PF, i, hairLab) < 16 && dEye > 18 && dE(PF, i, skinLab) > 10) grown[i] = 1;
-        }
+    // Multi-tone root fusion: grow ~24px into adjacent matching hair using nearest-seed Lab color
+    // so gradients (white→pink→purple) and highlight streaks (white on black) both blend smoothly.
+    const grown = multiToneGrow(F, BG, faceL, seed, eyeGuard);
+    if (pair && eyesL && seed.some(Boolean)) {
+      const { d2: d2Seed, near: nearSeed } = edt(seed, w, h);
+      const PE = labPlanes(eyesL);
+      for (let i = 0; i < n; i++) {
+        if (!eyeGuard[i] || d2Seed[i] > 16 || F.a[i] < 0.5) continue;
+        const j = nearSeed[i];
+        const seedLab = [PF.L[j], PF.A[j], PF.B[j]];
+        const dEye = eyesL.a[i] > 0.5 ? Math.hypot(PF.L[i] - PE.L[i], PF.A[i] - PE.A[i], PF.B[i] - PE.B[i]) : 99;
+        if (dE(PF, i, seedLab) < 16 && dEye > 18 && dE(PF, i, skinLab) > 10) grown[i] = 1;
       }
     }
 
@@ -687,6 +714,8 @@
         }
       }
     }
+    const grownOnly = mapMask(n, (i) => grown[i] && !seed[i]);
+    taperFrontHairAtEars(hair.a, grownOnly, face, fb, w, h);
     return hair;
   }
 
@@ -721,11 +750,18 @@
       }
   }
 
-  function restCheck(F, back, faceL, eyesL, hair) {
+  function restCheck(F, back, faceL, eyesL, hair, backExtra = null, frontExtra = null) {
     const { w, h } = F, n = w * h;
     let sum = 0, off = 0, cnt = 0;
     const stack = blank(w, h), diff = blank(w, h);
-    const TINT = { back: [70, 120, 255], face: [255, 220, 0], eyes: [0, 230, 230], hair: [255, 0, 200] };
+    const TINT = {
+      backExtra: [0, 200, 140],
+      back: [70, 120, 255],
+      face: [255, 220, 0],
+      eyes: [0, 230, 230],
+      hair: [255, 0, 200],
+      frontExtra: [255, 140, 0],
+    };
     const over = (dst, Lr, i) => {
       const a = Lr.a[i];
       if (a <= 0) return false;
@@ -735,10 +771,18 @@
       dst[3] = a + dst[3] * (1 - a);
       return a > 0.5;
     };
+    const order = [
+      ['backExtra', backExtra],
+      ['back', back],
+      ['face', faceL],
+      ['eyes', eyesL],
+      ['hair', hair],
+      ['frontExtra', frontExtra],
+    ];
     for (let i = 0; i < n; i++) {
       const c = [0, 0, 0, 0];
       let top = null;
-      for (const [k, Lr] of [['back', back], ['face', faceL], ['eyes', eyesL], ['hair', hair]]) if (Lr && over(c, Lr, i)) top = k;
+      for (const [k, Lr] of order) if (Lr && over(c, Lr, i)) top = k;
       stack.a[i] = c[3];
       if (c[3] > 0) (stack.r[i] = c[0] / c[3]), (stack.g[i] = c[1] / c[3]), (stack.b[i] = c[2] / c[3]);
       let tint = null;
@@ -752,17 +796,18 @@
       const col = tint || [F.r[i] * 0.35, F.g[i] * 0.35, F.b[i] * 0.35];
       (diff.r[i] = col[0]), (diff.g[i] = col[1]), (diff.b[i] = col[2]);
     }
-    return { rest: { meanDiff: +(sum / cnt).toFixed(2), off: +(off / cnt).toFixed(4) }, stack, diff };
+    const denom = Math.max(cnt, 1);
+    return { rest: { meanDiff: +(sum / denom).toFixed(2), off: +(off / denom).toFixed(4) }, stack, diff };
   }
 
   function measureFaceOf(faceL) {
     const { w, h } = faceL, n = w * h;
-    const dom = dominantColor(faceL, (i) => faceL.a[i] > 0.99);
+    const dom = dominantColor(faceL, (i) => faceL.a[i] > 0.99) || dominantColor(faceL, (i) => faceL.a[i] > 0.5);
     if (!dom) throw new Error('脸层里没有不透明的肤色像素');
     const skin = dom.color;
     const face = fillHoles(mapMask(n, (i) => faceL.a[i] > 0.5), w, h);
     let fb = bbox(face, w, h);
-    const round = open(face, w, h, Math.round(0.1 * fb.w));
+    const round = open(face, w, h, Math.max(1, Math.round(0.1 * fb.w)));
     {
       const { lab: lb, comps } = label(round, w, h);
       if (comps.length) {
@@ -777,12 +822,20 @@
     return { skin, skinLab: lab(...skin), face, fb, fcx, fcy };
   }
 
-  async function assemblePack({ F, back, faceL, hair, eyesL, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes, metaExtra, losslessEyes = false }) {
+  function hasNonEmptyAlpha(Lr, minA = 0.01) {
+    if (!Lr) return false;
+    for (let i = 0; i < Lr.a.length; i++) if (Lr.a[i] > minA) return true;
+    return false;
+  }
+
+  async function assemblePack({ F, backExtra = null, back, faceL, hair, eyesL, frontExtra = null, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes, metaExtra, losslessEyes = false }) {
     const { w, h } = F, n = w * h;
 
     await step('生成贴图');
-    const all = mapMask(n, (i) => F.a[i] > 0.5 || back.a[i] > 0.5 || faceL.a[i] > 0.5 || hair.a[i] > 0.5);
-    const cb = bbox(all, w, h);
+    let coreMask = mapMask(n, (i) => back.a[i] > 0.5 || faceL.a[i] > 0.5 || hair.a[i] > 0.5);
+    if (!coreMask.some(Boolean)) coreMask = mapMask(n, (i) => F.a[i] > 0.5);
+    let cb = bbox(coreMask, w, h);
+    if (cb.w <= 0 || cb.h <= 0) cb = { x0: 0, x1: w, y0: 0, y1: h, w, h };
     const side = Math.max(cb.w, cb.h) / FILL;
     const x0 = (cb.x0 + cb.x1) / 2 - side / 2;
     const y0 = (cb.y0 + cb.y1) / 2 - side / 2;
@@ -820,15 +873,27 @@
       out.getContext('2d').putImageData(id, 0, 0);
       return out.toDataURL('image/png');
     };
+    const hasBackExtra = hasNonEmptyAlpha(backExtra, 0.01);
+    const hasFrontExtra = hasNonEmptyAlpha(frontExtra, 0.01);
     const layers = {
+      ...(hasBackExtra ? { backExtra: encode(backExtra, 0.95, true) } : {}),
       back: encode(back, 0.94),
       face: encode(faceL, 0.94),
       hair: encode(hair, 0.94),
       eyes: pair ? (eyeSpec ? encodeDrawnEyes(eyeSpec) : encode(eyesL, 0.95, losslessEyes)) : null,
+      ...(hasFrontExtra ? { frontExtra: encode(frontExtra, 0.95, true) } : {}),
       flat: encode(F, 0.9),
     };
 
-    const rc = restCheck(F, back, faceL, pair ? eyesL : null, hair);
+    const rc = restCheck(
+      F,
+      back,
+      faceL,
+      pair ? eyesL : null,
+      hair,
+      hasBackExtra ? backExtra : null,
+      hasFrontExtra ? frontExtra : null,
+    );
     const debug = opts.debug ? { stack: encode(rc.stack), restDiff: encode(rc.diff) } : undefined;
 
     await step('计算头型参数');
@@ -866,8 +931,8 @@
       if (b >= a) fw = Math.min(fb.w, (b - a + 1) / 0.94);
     }
     const faceUV = D(fw);
-    const want = FACE_TARGET / faceUV;
-    const zoom = Math.abs(want - 1) < 0.04 ? 1 : Math.min(Math.max(want, 0.8), 1 / FILL);
+    const want = FACE_TARGET / Math.max(faceUV, 1e-4);
+    const zoom = Math.abs(want - 1) < 0.04 ? 1 : Math.min(Math.max(want, 0.8), 1.35);
 
     let eyeRig = null, eyeY = null, eyeH = null, eyeL = null, eyeR = null, eyeMeta = null;
     if (pair) {
@@ -997,9 +1062,41 @@
     if (!rig.eyes) delete rig.eyes;
     if (rig.zoom === 1) delete rig.zoom;
 
+    let maxExtent = 0.5;
+    for (const extra of [hasBackExtra ? backExtra : null, hasFrontExtra ? frontExtra : null]) {
+      if (!extra) continue;
+      for (let i = 0; i < n; i++) {
+        if (extra.a[i] <= 0.05) continue;
+        const u = U(i % w), v = V((i / w) | 0);
+        const d = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5));
+        if (d > maxExtent) maxExtent = d;
+      }
+    }
+    if (maxExtent > 0.5001) rig.extraExtent = r4(maxExtent);
+
+    if (opts.preset || opts.eyeStyle || opts.frontExtraMode || opts.frontExtraOpacity != null) {
+      applyWuwaPreset(rig, opts.preset || null, {
+        extraExtent: maxExtent,
+        frontExtraMode: opts.frontExtraMode,
+        frontExtraOpacity: opts.frontExtraOpacity,
+        eyeStyle: opts.eyeStyle,
+      });
+    }
+    if (layers.frontExtra && !rig.frontExtra) {
+      rig.frontExtra = {
+        mode: opts.frontExtraMode ?? 'crown',
+        opacity: r4(opts.frontExtraOpacity ?? 1),
+      };
+    }
+    if (layers.backExtra && rig.backExtraDepth == null) {
+      rig.backExtraDepth = r4(-0.38 * head.rx);
+    }
+
+    const version = opts.preset || opts.eyeStyle === 'wuwa' || layers.backExtra || layers.frontExtra ? 2 : 1;
+
     return {
       format: 'bot-avatar-pack',
-      version: 1,
+      version,
       name: opts.name || '',
       created: new Date().toISOString(),
       rig,
@@ -1028,7 +1125,7 @@
 
     await step('读取图片');
     const F = await loadLayer(src.flat);
-    const L = {}, alignment = {};
+    const L = {}, extraL = {}, alignment = {};
     for (const k of ORDER) {
       if (!src[k]) continue;
       try {
@@ -1037,8 +1134,19 @@
         notes.push(`${k} 层是空的（${e.message}），没有用它。`);
       }
     }
+    for (const k of ['backExtra', 'frontExtra']) {
+      if (!src[k]) continue;
+      try {
+        extraL[k] = await loadExtraLayer(src[k]);
+      } catch (e) {
+        notes.push(`${k} 层是空的（${e.message}），没有用它。`);
+      }
+    }
     if (!L.face) throw new Error('没有脸那一层');
-    for (const [k, t] of Object.entries(opts.jitter || {})) if (L[k]) L[k] = warp(L[k], t);
+    for (const [k, t] of Object.entries(opts.jitter || {})) {
+      if (L[k]) L[k] = warp(L[k], t);
+      if (extraL[k]) extraL[k] = warp(extraL[k], t);
+    }
 
     await step('对齐各层');
     const T = alignAll(F, L);
@@ -1049,6 +1157,8 @@
     }
     const empty = () => ({ w, h, r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), a: new Float32Array(n) });
     const hasHair = !!L.hair;
+    const backExtra = extraL.backExtra || null;
+    const frontExtra = extraL.frontExtra || null;
     const back = L.back || empty(), faceL = L.face;
     let hair = L.hair || empty();
     let eyesL = L.eyes || null;
@@ -1109,7 +1219,16 @@
 
     if (!hasHair) {
       await step('提取前发层');
-      hair = extractFrontHair(F, back, faceL, eyesL, eyeCore, pair, fm0.face, fm0.fb, fm0.skin);
+      const extraBlock =
+        backExtra || frontExtra
+          ? mapMask(
+              n,
+              (i) =>
+                (backExtra && backExtra.a[i] > 0.5 && back.a[i] < 0.5 && faceL.a[i] < 0.5) ||
+                (frontExtra && frontExtra.a[i] > 0.8 && near(F, frontExtra, i)),
+            )
+          : null;
+      hair = extractFrontHair(F, back, faceL, eyesL, eyeCore, pair, fm0.face, fm0.fb, fm0.skin, extraBlock);
     }
 
     if (opts.repair !== false) {
@@ -1120,7 +1239,13 @@
       }
       repairs.peel = peel(F, back, faceL, hair, eyesL);
       if (!hasHair) repairs.faceClip += clipFace(F, back, faceL, hair);
-      const covered = (i) => back.a[i] > 0.5 || faceL.a[i] > 0.5 || hair.a[i] > 0.5 || (eyesL && eyesL.a[i] > 0.5);
+      const covered = (i) =>
+        back.a[i] > 0.5 ||
+        faceL.a[i] > 0.5 ||
+        hair.a[i] > 0.5 ||
+        (eyesL && eyesL.a[i] > 0.5) ||
+        (backExtra && backExtra.a[i] > 0.1) ||
+        (frontExtra && frontExtra.a[i] > 0.1);
       const patchZone = areas(mapMask(n, (i) => F.a[i] > 0.5 && !covered(i)), w, h);
       for (let i = 0; i < n; i++) {
         if (!patchZone[i] || F.a[i] <= 0 || hair.a[i] >= F.a[i]) continue;
@@ -1143,14 +1268,14 @@
     await step('后发层');
     const darkC = dominantColor(back, (i) => face[i] && back.a[i] > 0.99);
     const dark = darkC ? darkC.color : skin.map((c) => c * 0.5);
-    if (opts.repair !== false) repairs.back = assembleBack(F, back, [faceL, pair ? eyesL : null, hair]);
+    if (opts.repair !== false) repairs.back = assembleBack(F, back, [backExtra, faceL, pair ? eyesL : null, hair, frontExtra]);
     neckFill(back, face, faceL.a, fb, skin, dark);
 
     for (const [k, a] of Object.entries(alignment))
       if ((k === 'hair' || k === 'eyes') && a.agree < 0.8) notes.push(`${k} 层和第一张对不上（只有 ${(a.agree * 100).toFixed(0)}% 的像素颜色一致），可能被重画了。`);
 
     return assemblePack({
-      F, back, faceL, hair, eyesL, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes,
+      F, backExtra, back, faceL, hair, eyesL, frontExtra, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes,
       metaExtra: { alignment, source: 'layers', repairs, colorFix },
     });
   }
@@ -1163,12 +1288,17 @@
   }
 
   function guessSvgRole(id) {
-    const s = (id || '').toLowerCase().replace(/[-_]+/g, ' ');
+    const s = (id || '')
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .toLowerCase()
+      .replace(/[-_]+/g, ' ');
     if (/\b(bg|background|backdrop|canvas)\b/.test(s)) return 'ignore';
     if (/\b(eye|eyes|pupil|pupils|iris)\b/.test(s)) return 'eyes';
-    if (/\b(back hair|rear hair|back|behind|halo|wing|wings|tail|ponytail|twintail)\b/.test(s)) return 'back';
+    if (/\b(halo|back extra|backextra|hairpin|hair pin|kanzashi|back ribbon|back ornament|wing|wings)\b/.test(s)) return 'backExtra';
+    if (/\b(veil|front extra|frontextra|horn|horns|headband|head band|hairband|hair band|hairclip|hair clip|crown|flower|floral|lily|tiara|headwear)\b/.test(s)) return 'frontExtra';
+    if (/\b(back hair|rear hair|back|behind|tail|ponytail|twintail|bun)\b/.test(s)) return 'back';
     if (/\b(front hair|bangs|bang|fringe|side hair|side lock|locks)\b/.test(s)) return 'hair';
-    if (/\b(face|skin|blush|cheek|head)\b/.test(s) && !/\b(hair|crown|hat|ornament|flower|floral)\b/.test(s)) return 'face';
+    if (/\b(face|skin|blush|cheek|head)\b/.test(s) && !/\b(hair|hat|ornament|ribbon)\b/.test(s)) return 'face';
     return null;
   }
 
@@ -1357,12 +1487,27 @@
       return p;
     };
 
-    const F = composeBucket(loaded);
-    const back = composeBucket(loaded.filter((it) => it.role === 'back'));
-    const faceL = composeBucket(loaded.filter((it) => it.role === 'face'));
-    const hair = composeBucket(loaded.filter((it) => it.role === 'hair'));
+    const backExtraItems = loaded.filter((it) => it.role === 'backExtra');
+    const backItems = loaded.filter((it) => it.role === 'back');
+    const faceItems = loaded.filter((it) => it.role === 'face');
     const eyeItems = loaded.filter((it) => it.role === 'eyes');
+    const hairItems = loaded.filter((it) => it.role === 'hair');
+    const frontExtraItems = loaded.filter((it) => it.role === 'frontExtra');
+
+    const F = composeBucket([
+      ...backExtraItems,
+      ...backItems,
+      ...faceItems,
+      ...eyeItems,
+      ...hairItems,
+      ...frontExtraItems,
+    ]);
+    const backExtra = backExtraItems.length ? composeBucket(backExtraItems) : null;
+    const back = composeBucket(backItems);
+    const faceL = composeBucket(faceItems);
+    const hair = composeBucket(hairItems);
     let eyesL = eyeItems.length ? composeBucket(eyeItems) : null;
+    const frontExtra = frontExtraItems.length ? composeBucket(frontExtraItems) : null;
 
     await step('量脸和眼睛');
     const { skin, skinLab, face, fb, fcx, fcy } = measureFaceOf(faceL);
@@ -1385,7 +1530,10 @@
       }
     } else {
       await step('提取并绘制眼睛');
-      const res = extractAndDrawEyes(F, faceL, hair, face, fb, fcx, skin, eyesL);
+      const coreF = frontExtraItems.length || backExtraItems.length
+        ? composeBucket([...backItems, ...faceItems, ...eyeItems, ...hairItems])
+        : F;
+      const res = extractAndDrawEyes(coreF, faceL, hair, face, fb, fcx, skin, eyesL);
       pair = res.pair;
       eyeCore = res.eyeCore;
       eyesL = res.eyesL;
@@ -1399,7 +1547,7 @@
     neckFill(back, face, faceL.a, fb, skin, dark);
 
     return assemblePack({
-      F, back, faceL, hair, eyesL, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes,
+      F, backExtra, back, faceL, hair, eyesL, frontExtra, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes,
       losslessEyes: true,
       metaExtra: { source: 'svg', layerCount: active.length },
     });

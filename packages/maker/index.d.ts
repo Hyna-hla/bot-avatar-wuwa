@@ -1,5 +1,40 @@
 // Types for @bot-avatar/maker.
-import type { AvatarPack } from '@bot-avatar/core';
+import type { AvatarEyeStyle, AvatarPack, AvatarRig } from '@bot-avatar/core';
+
+export type WuwaPresetName = 'veil-drape' | 'short-no-locks' | 'spiral-locks' | 'tall-ponytail' | 'tall-bun';
+
+export interface PlanarImage {
+  w: number;
+  h: number;
+  /** Straight red channel (0..255). */
+  r: Float32Array;
+  /** Straight green channel (0..255). */
+  g: Float32Array;
+  /** Straight blue channel (0..255). */
+  b: Float32Array;
+  /** Alpha channel (0..1). */
+  a: Float32Array;
+  bg?: number[] | null;
+}
+
+export interface EdtBleedOptions {
+  solidAlpha?: number;
+  rimPx?: number;
+  preserveTranslucentInterior?: boolean;
+}
+
+export interface MultiToneGrowOptions {
+  reachPx?: number;
+  seedDeMax?: number;
+  bgDeMax?: number;
+}
+
+export interface WuwaPresetContext {
+  extraExtent?: number;
+  frontExtraMode?: 'veil' | 'crown';
+  frontExtraOpacity?: number;
+  eyeStyle?: AvatarEyeStyle;
+}
 
 export interface MakerOptions {
   /** Shown in the saved list and written to the pack. */
@@ -20,6 +55,14 @@ export interface MakerOptions {
    * recolored.
    */
   recolor?: MakerSource;
+  /** Apply a Wuthering Waves 6-layer physics/depth rig preset (emits `version: 2`). */
+  preset?: WuwaPresetName;
+  /** Eye shader rendering style ('wuwa' | 'solid'). */
+  eyeStyle?: AvatarEyeStyle;
+  /** Foreground extra layer deformation mode ('veil' | 'crown'). */
+  frontExtraMode?: 'veil' | 'crown';
+  /** Foreground extra layer opacity multiplier (0..1). */
+  frontExtraOpacity?: number;
 }
 
 /** Picture sources: a File / Blob, an image URL, or an already loaded image element. */
@@ -28,6 +71,8 @@ export type MakerSource = Blob | string | HTMLImageElement | ImageBitmap;
 export interface LayersSource {
   /** Picture ① (front view with bangs, eyes, and full silhouette). */
   flat: MakerSource;
+  /** Optional rear floating layer (halo, protruding hairpin, rear ribbon). */
+  backExtra?: MakerSource | null;
   /** Back hair layer (face & ears removed from ②). */
   back?: MakerSource | null;
   /** Face layer (only skin & blush, eyes painted out). */
@@ -36,6 +81,8 @@ export interface LayersSource {
   hair?: MakerSource | null;
   /** Optional eye layer; when omitted (or `drawEyes: true`), eyes are extracted from ① and vector-drawn sharply. */
   eyes?: MakerSource | null;
+  /** Optional foreground translucent/crown layer (veil, horns, headband, hairclips, flowers). */
+  frontExtra?: MakerSource | null;
 }
 
 export interface LayersOptions {
@@ -45,13 +92,23 @@ export interface LayersOptions {
   drawEyes?: boolean;
   /** Run automatic alignment/color-match/repair passes (default true). */
   repair?: boolean;
+  /** Optional per-layer affine warp applied before alignment. */
+  jitter?: Partial<Record<'backExtra' | 'back' | 'face' | 'eyes' | 'hair' | 'frontExtra', { s: number; dx: number; dy: number }>>;
+  /** Apply a Wuthering Waves 6-layer physics/depth rig preset (emits `version: 2`). */
+  preset?: WuwaPresetName;
+  /** Eye shader rendering style ('wuwa' | 'solid'). */
+  eyeStyle?: AvatarEyeStyle;
+  /** Foreground extra layer deformation mode ('veil' | 'crown'). */
+  frontExtraMode?: 'veil' | 'crown';
+  /** Foreground extra layer opacity multiplier (0..1). */
+  frontExtraOpacity?: number;
   /** Also return diagnostic stack / restDiff pictures in `pack.debug`. */
   debug?: boolean;
   /** Called with a short (Chinese) progress message at every step. */
   onProgress?: (message: string) => void;
 }
 
-export type SvgLayerRole = 'back' | 'face' | 'eyes' | 'hair' | 'ignore';
+export type SvgLayerRole = 'backExtra' | 'back' | 'face' | 'eyes' | 'hair' | 'frontExtra' | 'ignore';
 
 export interface SvgLayer {
   id: string;
@@ -72,6 +129,14 @@ export interface SvgBuildOptions {
   name?: string;
   /** Redraw eyes as sharp vector superellipses even when an eye layer is present. */
   redrawEyes?: boolean;
+  /** Apply a Wuthering Waves 6-layer physics/depth rig preset (emits `version: 2`). */
+  preset?: WuwaPresetName;
+  /** Eye shader rendering style ('wuwa' | 'solid'). */
+  eyeStyle?: AvatarEyeStyle;
+  /** Foreground extra layer deformation mode ('veil' | 'crown'). */
+  frontExtraMode?: 'veil' | 'crown';
+  /** Foreground extra layer opacity multiplier (0..1). */
+  frontExtraOpacity?: number;
   /** Also return diagnostic stack / restDiff pictures in `pack.debug`. */
   debug?: boolean;
   /** Called with a short (Chinese) progress message at every step. */
@@ -92,13 +157,32 @@ export interface AvatarMakerApi {
   buildLayers(src: LayersSource, options?: LayersOptions): Promise<AvatarPack & { debug?: Record<string, string> }>;
   /**
    * Parse a Nano Banana 3 layered SVG (embedded transparent PNGs or vector `<g>` layers) in
-   * bottom-to-top Z-order with automatic role classification (`back` / `face` / `eyes` / `hair`).
+   * bottom-to-top Z-order with automatic role classification (`backExtra` / `back` / `face` / `eyes` / `hair` / `frontExtra`).
    */
   parseSvgLayers(svg: Blob | string): Promise<ParsedSvg>;
   /**
    * Build a pack directly from parsed native-RGBA SVG layers (zero green-screen keying, zero alignment).
    */
   buildFromSvgLayers(layers: SvgLayer[], options?: SvgBuildOptions): Promise<AvatarPack & { debug?: Record<string, string> }>;
+  /**
+   * Clean outer edge color contamination via Euclidean distance field RGB bleed without altering alpha.
+   */
+  edtBleed(img: PlanarImage, opts?: EdtBleedOptions): PlanarImage;
+  /**
+   * Grow front-hair seed ~24px into adjacent matching multi-tone / streaked back hair using nearest-seed Lab ΔE.
+   */
+  multiToneGrow(
+    F: PlanarImage,
+    BG: PlanarImage | null,
+    faceL: PlanarImage | null,
+    seed: Uint8Array,
+    eyeGuard?: Uint8Array | null,
+    opts?: MultiToneGrowOptions,
+  ): Uint8Array;
+  /**
+   * Apply a Wuthering Waves 6-layer rig preset and optional extra-layer context in place.
+   */
+  applyWuwaPreset(rig: AvatarRig, preset: WuwaPresetName | null | undefined, ctx?: WuwaPresetContext): AvatarRig;
   prompts: AvatarPrompts;
 }
 
@@ -119,6 +203,11 @@ export interface AvatarPrompts {
     front: string;
     split: string;
   };
+  /** Wuthering Waves 6-layer 1024×1024 neutral-backdrop desktop-pet prompts. */
+  wuwa: {
+    front: string;
+    split: string;
+  };
 }
 
 export interface SavedAvatar {
@@ -129,7 +218,7 @@ export interface SavedAvatar {
   /** The source pictures, kept so the avatar can be rebuilt with other settings. */
   sources?:
     | { mode?: 'classic'; front: Blob; nofront: Blob; recolor?: Blob }
-    | { mode: 'layers'; front: Blob; back: Blob; face: Blob; hair?: Blob }
+    | { mode: 'layers'; front: Blob; back?: Blob; face: Blob; hair?: Blob; eyes?: Blob; backExtra?: Blob; frontExtra?: Blob }
     | { mode: 'svg'; svg: Blob; roles?: Record<string, SvgLayerRole> };
   /** The rig as fitted by the maker (before slider tweaks), the slider values and a hand-picked skin color. */
   base?: Record<string, unknown>;

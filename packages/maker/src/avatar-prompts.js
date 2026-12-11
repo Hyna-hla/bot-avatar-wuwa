@@ -130,5 +130,23 @@ Same canvas size, same position and scale, same solid background color as image 
 4. "Front hair": ONLY the front bangs covering the forehead and the hanging front side locks framing the cheeks, in their exact original strand shapes, colors, and position on a transparent background (no crowns, chains, or headwear mixed in).
 5. Headwear & accessories (if any — floral crowns, hats, ribbons, chains, ornaments, hairpins, halos): separate them cleanly onto their own transparent layer(s) above "Front hair" (or behind "Back hair" for halos and back ribbons), and cleanly inpaint the hair behind them on "Back hair" / "Front hair".`,
     },
+
+    // Wuthering Waves 6-layer 1024×1024 neutral-backdrop desktop-pet prompts (strictly no green screen).
+    wuwa: {
+      front: `${FRONT_BASE}
+- Wuthering Waves Resonator Fidelity: preserve the character's signature hair gradients (e.g. white→pink→purple, lavender→rose, ice-blue→white), dual-tone highlight streaks (e.g. white streak on black bangs), ahoge/intake bangs, resonance horns, translucent butterfly or lace veils, floral ornaments, sci-fi energy halos, or traditional kanzashi hairpins.
+- Strict Chin Gap: leave clean empty background directly beneath the rounded chin curve (no hair wrapping under the chin) while keeping left and right side locks/curls hanging separately beside the cheeks.
+- Background: one uniform flat medium neutral gray (#888888) everywhere, OR deep dark slate (#2B303A) if the character has white, silver, ice-blue, or pale translucent veils/hair — strictly NO #00FF00 green screen, NO gradients, NO shadows, NO border, and NO text.
+- Exact square 1:1 canvas at 1024×1024 pixels.`,
+
+      split: `Split this 1024×1024 Wuthering Waves chibi desktop-pet avatar into up to 6 aligned transparent RGBA layers (from bottom to top), removing the #888888 / #2B303A neutral background completely with zero gray fringe and keeping the exact 1024×1024 canvas size, scale, and pixel alignment:
+
+1. "backExtra" (optional): ONLY detached or protruding rear floating elements behind the head — sci-fi energy halos, long protruding kanzashi hairpins, or rear floating ribbons/wings. Do NOT include the main skull hair here.
+2. "back": ONLY the main back hair and head hair silhouette (including attached ponytails or buns), with face, ears, bangs, hanging side locks, "backExtra", and "frontExtra" removed. Fill the smooth face-oval cavity behind the face with one flat darkest hair-shadow color, leaving the space directly below the chin completely empty/transparent.
+3. "face": ONLY the chubby round flat-colored mochi face (plus visible human ears and cheek blushes). Smoothly inpaint flat skin color on the forehead behind the removed bangs up to the natural hairline, and paint out the two eyes with flat skin color.
+4. "eyes": ONLY the two upright symmetric capsule/oval eyes in their exact original position, shape, and flat base iris hue on a transparent background (dynamic gradient and catchlights are rendered by the wuwa WebGL eye shader).
+5. "hair": ONLY the front bangs (preserving all multi-tone gradients and highlight streaks) and hanging front side locks/curls framing the cheeks on a transparent background, with no headwear, horns, or veils mixed in.
+6. "frontExtra" (optional): ONLY foreground headwear, resonance horns, headbands, hairclips, floral ornaments (e.g. white lily), or semi-transparent veils (preserving true translucent alpha 0.40–0.86 for sheer butterfly or lace veils) on a transparent background above "hair".`,
+    },
   };
 })();
