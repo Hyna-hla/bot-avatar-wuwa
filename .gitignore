@@ -6,3 +6,6 @@ __pycache__/
 .venv/
 venv/
 *.tgz
+tools/wuwa-pipeline/refs/
+tools/wuwa-pipeline/qa/
+tools/wuwa-pipeline/work/
