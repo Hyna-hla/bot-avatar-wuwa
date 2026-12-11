@@ -101,12 +101,16 @@ export function renderRecoloredFace(cache: FaceCache, target: RGB): string {
 
 /** Re-composite the flat fallback image from the current layers (used when saving / downloading). */
 export async function composeFlatLayer(layers: {
+  backExtra?: string;
   back?: string;
   face: string;
   eyes?: string;
   hair?: string;
+  frontExtra?: string;
 }): Promise<string> {
-  const srcs = [layers.back, layers.face, layers.eyes, layers.hair].filter((s): s is string => !!s);
+  const srcs = [layers.backExtra, layers.back, layers.face, layers.eyes, layers.hair, layers.frontExtra].filter(
+    (s): s is string => !!s,
+  );
   const imgs = await Promise.all(srcs.map(loadImg));
   const width = imgs[0].naturalWidth || 512;
   const height = imgs[0].naturalHeight || 512;

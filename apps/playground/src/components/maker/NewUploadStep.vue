@@ -10,11 +10,13 @@ const m = useMaker();
 const over = ref(false);
 const input = ref<HTMLInputElement | null>(null);
 
-const ROLES: { key: SvgLayerRole; label: 'back' | 'face' | 'eyes' | 'hair' | 'ignore' }[] = [
+const ROLES: { key: SvgLayerRole; label: 'backExtra' | 'back' | 'face' | 'eyes' | 'hair' | 'frontExtra' | 'ignore' }[] = [
+  { key: 'backExtra', label: 'backExtra' },
   { key: 'back', label: 'back' },
   { key: 'face', label: 'face' },
   { key: 'eyes', label: 'eyes' },
   { key: 'hair', label: 'hair' },
+  { key: 'frontExtra', label: 'frontExtra' },
   { key: 'ignore', label: 'ignore' },
 ];
 

@@ -6,7 +6,7 @@ export type Rig = any;
 export type Tweaks = Record<string, number>;
 
 export interface Tweak {
-  key: 'depth' | 'layers' | 'turn' | 'zoom' | 'faceWidth' | 'eyeSize' | 'eyeLight' | 'eyes' | 'lockW' | 'lockL' | 'swing';
+  key: 'depth' | 'layers' | 'turn' | 'zoom' | 'faceWidth' | 'eyeSize' | 'eyeLight' | 'eyes' | 'lockW' | 'lockL' | 'swing' | 'frontOpacity';
   min: number;
   max: number;
   step: number;
@@ -38,7 +38,7 @@ export const TWEAKS: Tweak[] = [
       r.headYaw = [-v, v];
       r.headPitch = [-Math.round((v * 12) / 18), Math.round((v * 8) / 18)];
     } },
-  { key: 'zoom', min: 0.8, max: 1.3, step: 0.01, def: (b) => b.zoom ?? 1, fmt: pct,
+  { key: 'zoom', min: 0.8, max: 1.35, step: 0.01, def: (b) => b.zoom ?? 1, fmt: pct,
     apply(r, v) {
       // the whole drawing, about the middle of the box (the maker starts at Rin's face size)
       if (v === 1) delete r.zoom;
@@ -74,6 +74,11 @@ export const TWEAKS: Tweak[] = [
     apply: (r, v) => (r.locks.length = v) },
   { key: 'swing', min: 0, max: 0.8, step: 0.05, def: (b) => b.locks.swing, fmt: (v) => v.toFixed(2),
     apply: (r, v) => (r.locks.swing = v) },
+  { key: 'frontOpacity', min: 0.25, max: 1, step: 0.05, def: (b) => b.frontExtra?.opacity ?? 1, fmt: pct,
+    needs: (b) => !!b.frontExtra || b.frontExtraDepth != null,
+    apply(r, v) {
+      r.frontExtra = { ...(r.frontExtra || { mode: 'crown' }), opacity: v };
+    } },
 ];
 
 export const defaultTweaks = (base: Rig): Tweaks => Object.fromEntries(TWEAKS.map((t) => [t.key, t.def(base)]));

@@ -2,7 +2,7 @@
 // eye/skin colors and saving. Created once by MakerView and shared with its parts through
 // provide/inject (useMaker()).
 import { computed, inject, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, type InjectionKey } from 'vue';
-import type { AvatarPack } from '@bot-avatar/core';
+import type { AvatarEyeStyle, AvatarPack } from '@bot-avatar/core';
 import { AvatarMaker, AvatarStore, type SavedAvatar, type SvgLayer, type SvgLayerRole } from '@bot-avatar/maker';
 import { refreshSaved, removeSaved, newId } from '../lib/saved';
 import { TWEAKS, defaultTweaks, applyTweaks, type Rig, type Tweaks } from '../lib/tweaks';
@@ -35,7 +35,7 @@ interface Status {
   error?: boolean;
 }
 
-const LAYERS = ['back', 'face', 'hair', 'eyes'] as const;
+const LAYERS = ['backExtra', 'back', 'face', 'hair', 'eyes', 'frontExtra'] as const;
 export const toHex = (c: RGB) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 
 export function createMaker(initialMode: MakerMode = 'svg') {
@@ -130,6 +130,10 @@ export function createMaker(initialMode: MakerMode = 'svg') {
   // ---------- building ----------
   const current = shallowRef<Current | null>(null);
   const tweaks = reactive<Tweaks>({});
+  /** Eye rendering style ('wuwa' dynamic catchlights vs 'solid' v1 flat). */
+  const eyeStyle = ref<AvatarEyeStyle>('wuwa');
+  /** Front extra physics mode ('veil' soft sway vs 'crown' anchored). */
+  const frontExtraMode = ref<'veil' | 'crown'>('crown');
   /** Eye color picked by hand (null = the character's own pupil color, as detected). */
   const eyeTint = ref<EyeTint | null>(null);
   /** Face skin color picked by hand (null = the character's original face color). */
@@ -151,12 +155,21 @@ export function createMaker(initialMode: MakerMode = 'svg') {
   const saveStatusText = computed(() => show(saveStatus.value));
   const notesText = computed(() => notes.value.map(makerText));
 
-  function adopt(c: Current, tw: Tweaks, tint: EyeTint | null = null, fTint: RGB | null = null) {
+  function adopt(
+    c: Current,
+    tw: Tweaks,
+    tint: EyeTint | null = null,
+    fTint: RGB | null = null,
+    eStyle?: AvatarEyeStyle,
+    fMode?: 'veil' | 'crown',
+  ) {
     current.value = c;
     faceCache = null;
     recoloredFace.value = null;
     eyeTint.value = tint ?? (c.base.eyes?.tint as EyeTint | undefined) ?? null;
     faceTint.value = fTint ? ([...fTint] as RGB) : null;
+    eyeStyle.value = eStyle ?? (c.base.eyes?.style === 'wuwa' ? 'wuwa' : c.pack.version === 2 ? 'wuwa' : 'solid');
+    frontExtraMode.value = fMode ?? (c.base.frontExtra?.mode === 'veil' ? 'veil' : 'crown');
     for (const k of Object.keys(tweaks)) delete tweaks[k];
     Object.assign(tweaks, tw);
   }
@@ -190,6 +203,8 @@ export function createMaker(initialMode: MakerMode = 'svg') {
         keep ? { ...tweaks } : defaultTweaks(pack.rig),
         keep ? eyeTint.value : null,
         keep ? faceTint.value : null,
+        keep ? eyeStyle.value : undefined,
+        keep ? frontExtraMode.value : undefined,
       );
       isSaved.value = false;
       saveStatus.value = {};
@@ -291,9 +306,17 @@ export function createMaker(initialMode: MakerMode = 'svg') {
     pair[eye] = c;
     eyeTint.value = pair;
   }
+  const hasEyes = computed(() => !!current.value?.base.eyes);
+  const hasFrontExtra = computed(() => !!current.value?.pack.layers.frontExtra);
   // With a hand-picked color (for both eyes) the brightness slider has nothing left to do.
   const visibleTweaks = computed(() =>
-    current.value ? TWEAKS.filter((tw) => (!tw.needs || tw.needs(current.value!.base)) && !(tw.key === 'eyeLight' && eyeTints.value.every((c) => c))) : [],
+    current.value
+      ? TWEAKS.filter(
+          (tw) =>
+            (tw.key === 'frontOpacity' ? hasFrontExtra.value : !tw.needs || tw.needs(current.value!.base)) &&
+            !(tw.key === 'eyeLight' && eyeTints.value.every((c) => c)),
+        )
+      : [],
   );
   /** What the preview shows: the built pack with the slider values and color tints applied. */
   const draft = computed<AvatarPack | null>(() => {
@@ -304,18 +327,34 @@ export function createMaker(initialMode: MakerMode = 'svg') {
       const t = eyeTint.value;
       if (canTint.value && t && eyePicked.value) rig.eyes.tint = t;
       else delete rig.eyes.tint;
+      if (eyeStyle.value === 'wuwa') rig.eyes.style = 'wuwa';
+      else delete rig.eyes.style;
     }
+    if (c.pack.layers.frontExtra) {
+      rig.frontExtra = {
+        ...(rig.frontExtra || {}),
+        mode: frontExtraMode.value,
+        opacity: tweaks.frontOpacity ?? c.base.frontExtra?.opacity ?? 1,
+      };
+    }
+    const isV2 =
+      c.pack.version === 2 ||
+      !!c.pack.layers.backExtra ||
+      !!c.pack.layers.frontExtra ||
+      eyeStyle.value === 'wuwa';
+    const version = isV2 ? 2 : 1;
     const faceUrl = recoloredFace.value;
     const fTint = faceTint.value;
     if (faceUrl && fTint) {
       return {
         ...c.pack,
+        version,
         rig,
         layers: { ...c.pack.layers, face: faceUrl },
         meta: { ...c.pack.meta, skin: [...fTint] as RGB },
       };
     }
-    return { ...c.pack, rig };
+    return { ...c.pack, version, rig };
   });
   const layers = computed(() => LAYERS.filter((k) => draft.value?.layers[k]).map((k) => ({ key: k, src: draft.value!.layers[k]! })));
 
@@ -472,7 +511,7 @@ export function createMaker(initialMode: MakerMode = 'svg') {
   return {
     mode,
     files, svgFile, svgFileName, svgLayers, svgParsing, canBuild, stale, setFile, setSvg, setSvgRole, build, building, statusText, status, notesText,
-    current, tweaks, visibleTweaks, eyeTint, canTint, eyeShown, eyeSplit, twoEyes, eyePicked, eyeCanReset, setEyeHex,
+    current, tweaks, visibleTweaks, eyeStyle, frontExtraMode, hasEyes, hasFrontExtra, eyeTint, canTint, eyeShown, eyeSplit, twoEyes, eyePicked, eyeCanReset, setEyeHex,
     faceTint, canFaceTint, faceShown, facePicked, setFaceHex, draft, layers,
     picking, skinCss, pickedSkin, autoSkin,
     name, isSaved, saveStatus, saveStatusText, displayName, fileName, embedCode, download, save,
