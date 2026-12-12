@@ -63,12 +63,12 @@ test('desktop-pet removes Win11 DWM border and uses high-FPS setPosition drag lo
   assert.ok(htmlSrc.includes('<bot-avatar id="pet"'), 'index.html mounts <bot-avatar>');
 
   const coreSrc = fs.readFileSync(path.join(repoRoot, 'packages/core/src/bot-avatar.js'), 'utf8');
-  for (const clip of ['curious:', 'doze:', 'surprised:', 'cheer:', 'sleepy:']) {
-    assert.ok(coreSrc.includes(clip), `bot-avatar.js includes new procedural clip/expression ${clip}`);
+  for (const clip of ['curious:', 'doze:', 'surprised:', 'cheer:', 'wink:', 'starry:', 'shy:', 'dizzy:', 'greet:', 'sleepy:']) {
+    assert.ok(coreSrc.includes(clip), `bot-avatar.js includes procedural clip/expression ${clip}`);
   }
 });
 
-test('mobile-pet Android APK project wires MainActivity, FloatingPetService overlay, UGC pack import, and v1.1.0 alignment', () => {
+test('mobile-pet Android APK project wires MainActivity, FloatingPetService overlay, UGC pack import, and v1.2.0 alignment', () => {
   const manifest = fs.readFileSync(path.join(mobileRoot, 'AndroidManifest.xml'), 'utf8');
   const mainJava = fs.readFileSync(path.join(mobileRoot, 'java/com/botavatar/wuwa/mobile/MainActivity.java'), 'utf8');
   const svcJava = fs.readFileSync(path.join(mobileRoot, 'java/com/botavatar/wuwa/mobile/FloatingPetService.java'), 'utf8');
@@ -83,7 +83,7 @@ test('mobile-pet Android APK project wires MainActivity, FloatingPetService over
   assert.ok(indexHtml.includes('<bot-avatar id="pet"'), 'mobile index.html mounts <bot-avatar>');
   assert.ok(overlayHtml.includes('<bot-avatar id="pet"'), 'mobile overlay.html mounts <bot-avatar>');
 
-  const apkPath = path.join(mobileRoot, 'release/WuWa-Mobile-Pet-v1.1.0.apk');
+  const apkPath = path.join(mobileRoot, 'release/WuWa-Mobile-Pet-v1.2.0.apk');
   if (fs.existsSync(apkPath)) {
     const buf = fs.readFileSync(apkPath);
     // ZIP local file header magic PK\x03\x04

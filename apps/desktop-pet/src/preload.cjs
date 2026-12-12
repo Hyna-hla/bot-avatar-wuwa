@@ -16,4 +16,5 @@ contextBridge.exposeInMainWorld('petAPI', {
   requestState: () => ipcRenderer.invoke('pet:get-state'),
   loadPack: (id) => ipcRenderer.invoke('pet:load-pack', id),
   importPackJson: (fileName, rawJson) => ipcRenderer.invoke('pet:import-pack-json', { fileName, rawJson }),
+  cycleCharacter: (delta) => ipcRenderer.send('pet:cycle-char', delta),
 });

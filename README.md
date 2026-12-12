@@ -44,7 +44,7 @@ pnpm pet
 # 3. Package standalone portable Windows .exe (apps/desktop-pet/release/WuWaBotPet-win32-x64/WuWaBotPet.exe)
 pnpm pet:exe
 
-# 4. Build & verify signed Android .apk (requires JDK 17+; outputs apps/mobile-pet/release/WuWa-Mobile-Pet-v1.1.0.apk)
+# 4. Build & verify signed Android .apk (requires JDK 17+; outputs apps/mobile-pet/release/WuWa-Mobile-Pet-v1.2.0.apk)
 pnpm pet:apk
 
 # 5. Start the Web Playground & Online Character Maker (http://127.0.0.1:5173)

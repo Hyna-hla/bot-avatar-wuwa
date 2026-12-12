@@ -43,17 +43,33 @@ export interface AvatarPack {
 export type AvatarTrack = 'hover' | 'page';
 
 /** Held expressions (the built-in ones; more can be added to BotAvatar.expressions). */
-export type AvatarExpression = 'neutral' | 'happy' | 'angry' | 'sleepy';
+export type AvatarExpression = 'neutral' | 'happy' | 'angry' | 'sleepy' | 'wink' | 'starry';
 
 /** Built-in actions for el.play() (more can be added to BotAvatar.clips). */
-export type AvatarAction = 'blink' | 'blink2' | 'nod' | 'shake' | 'happy' | 'angry' | 'curious' | 'doze' | 'surprised' | 'cheer';
+export type AvatarAction =
+  | 'blink'
+  | 'blink2'
+  | 'nod'
+  | 'shake'
+  | 'happy'
+  | 'angry'
+  | 'curious'
+  | 'doze'
+  | 'surprised'
+  | 'cheer'
+  | 'wink'
+  | 'starry'
+  | 'shy'
+  | 'dizzy'
+  | 'greet';
 
 /**
  * What a clip animates. Eyes (absolute): lid 1 open → 0 closed, bend 0 → 1 (closed line → ^),
- * cut 0 → 1 (angry slant). Head (added to the pointer-following pose): yaw / pitch / roll in
- * degrees, x / y offset (1 = the avatar's width, +y up), sy squash (−0.05 = 5% lower).
+ * cut 0 → 1 (angry slant), wink 0 → 1 (right eye ^), star 0 → 1 (Tacet-Star glint),
+ * squeeze 0 → 1 (> < chevron), shy 0 → 1 (rosy cheek flush). Head (added to the pointer-following
+ * pose): yaw / pitch / roll in degrees, x / y offset (1 = the avatar's width, +y up), sy squash.
  */
-export type AvatarChannel = 'lid' | 'bend' | 'cut' | 'yaw' | 'pitch' | 'roll' | 'x' | 'y' | 'sy';
+export type AvatarChannel = 'lid' | 'bend' | 'cut' | 'wink' | 'star' | 'squeeze' | 'shy' | 'yaw' | 'pitch' | 'roll' | 'x' | 'y' | 'sy';
 
 /** Easing of the segment that ends at a key: a name or cubic-bezier [x1, y1, x2, y2]. */
 export type AvatarEase = 'linear' | 'in' | 'out' | 'inOut' | 'outBack' | [number, number, number, number];

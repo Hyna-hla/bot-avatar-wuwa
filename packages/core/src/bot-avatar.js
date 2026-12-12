@@ -769,6 +769,7 @@
     // Expressions. uForm = 0: the eyes exactly as drawn. 1: reshape them —
     uniform float uForm;
     uniform vec3 uFormK;       // lid (1 open → 0 closed), bend (closed line → ^ arc), cut (angry slant)
+    uniform vec4 uEyeExtra;    // x: wink (0..1 right eye ^), y: star (0..1 Tacet-Star glint), z: squeeze (0..1 > < chevron), w: shy (0..1 rosy cheek flush)
     uniform vec4 uEyeL;        // left / right eye in the eye texture: center (uv), half size (uv)
     uniform vec4 uEyeR;
     uniform vec3 uEyeColL;     // the left eye's color (for the closed / ^ strokes)
@@ -834,24 +835,49 @@
       return tint.w > 0.5 ? tint.rgb * e.a : min(e.rgb * (right ? uEyeLight.y : uEyeLight.x), vec3(e.a));
     }
 
-    // WuWa dynamic eye shader: subtle upper lid shadow + lower iris luminescence + dual catchlights.
+    // WuWa Gen-2 Gemstone Eye Shader: upper lash vignette + concentric dark pupil core + lower crescent luminescence + 4-point Tacet-Star catchlights.
     vec4 wuwaEye(vec4 e, vec2 ts, bool right, float lidNow, float bendNow) {
       if (uEyeStyle <= 0.5 || e.a <= 0.001) return e;
       vec4 g = right ? uEyeR : uEyeL;
       vec2 n = (ts - g.xy) / max(g.zw, vec2(1e-4)); // ts = un-squashed eye-tex UV
-      float topShadow = 1.0 - 0.18 * (1.0 - smoothstep(-0.75, 0.05, n.y));
-      float botGlow = 0.22 * smoothstep(0.05, 0.85, n.y) * (1.0 - 0.35 * abs(n.x));
-      vec3 base = (e.rgb / e.a) * topShadow;
-      base = clamp(base + vec3(botGlow) * (0.45 + 0.55 * base), 0.0, 1.0);
-      float hlFade = smoothstep(0.35, 0.75, lidNow) * (1.0 - smoothstep(0.0, 0.25, bendNow));
       vec2 pShift = clamp(uEyeShift * 14.0, vec2(-0.14), vec2(0.14));
+      float topShadow = 1.0 - 0.24 * (1.0 - smoothstep(-0.82, 0.08, n.y));
+      // Concentric dark pupil core for crystalline anime depth
+      vec2 pc = (n - vec2(pShift.x * 0.45, -0.05 + pShift.y * 0.45)) * vec2(1.15, 0.92);
+      float pupilCore = 1.0 - 0.24 * (1.0 - smoothstep(0.16, 0.46, length(pc)));
+      // Luminous lower-iris crescent arc
+      float crescent = smoothstep(0.02, 0.82, n.y) * (1.0 - smoothstep(0.55, 1.02, abs(n.x)));
+      float rimArc = smoothstep(0.38, 0.88, length(n * vec2(1.0, 0.92))) * smoothstep(0.10, 0.65, n.y);
+      float botGlow = 0.24 * crescent + 0.14 * rimArc;
+      vec3 rawCol = e.rgb / e.a;
+      vec3 base = rawCol * topShadow * pupilCore;
+      // Enrich chroma slightly in the lower luminous crescent
+      vec3 vivid = clamp(rawCol * 1.18 + vec3(0.06, 0.04, 0.05), 0.0, 1.0);
+      base = clamp(base + botGlow * (0.40 + 0.60 * vivid), 0.0, 1.0);
+
+      float hlFade = smoothstep(0.35, 0.75, lidNow) * (1.0 - smoothstep(0.0, 0.25, bendNow));
       float rMin = max(min(g.z, g.w), 1e-4);
+      float aa = max(uPx / rMin, 1e-4);
       vec2 d1 = (ts - (g.xy + vec2(-0.30, -0.34) * g.zw + pShift * g.zw)) / rMin;
       vec2 d2 = (ts - (g.xy + vec2(0.28, 0.34) * g.zw - 0.5 * pShift * g.zw)) / rMin;
-      float aa = max(uPx / rMin, 1e-4);
-      float h1 = 1.0 - smoothstep(0.20 - aa, 0.20 + aa, length(d1));
-      float h2 = 1.0 - smoothstep(0.095 - aa, 0.095 + aa, length(d2));
-      vec3 finalRgb = mix(base, vec3(1.0), clamp((0.92 * h1 + 0.65 * h2) * hlFade, 0.0, 1.0));
+      // Primary catchlight: crisp round core + delicate 4-point star flare
+      float h1Disk = 1.0 - smoothstep(0.19 - aa, 0.19 + aa, length(d1));
+      float starD1 = pow(abs(d1.x) + 1e-5, 0.60) + pow(abs(d1.y) + 1e-5, 0.60);
+      float h1Star = (1.0 - smoothstep(0.46 - aa * 1.4, 0.46 + aa * 1.4, starD1)) * (1.0 - smoothstep(0.26, 0.38, length(d1)));
+      float h1 = max(h1Disk, 0.78 * h1Star);
+      float h2 = 1.0 - smoothstep(0.098 - aa, 0.098 + aa, length(d2));
+
+      // Optional central 4-point Resonator Tacet-Star sparkle (starry expression / action!)
+      float starAmt = uEyeExtra.y * hlFade;
+      float centerStar = 0.0;
+      if (starAmt > 0.005) {
+        vec2 ds = (ts - (g.xy + vec2(0.02, 0.06) * g.zw + 0.6 * pShift * g.zw)) / (rMin * (0.75 + 0.35 * starAmt));
+        float ast = pow(abs(ds.x) + 1e-5, 0.54) + pow(abs(ds.y) + 1e-5, 0.54);
+        centerStar = starAmt * (1.0 - smoothstep(0.72 - aa * 1.5, 0.72 + aa * 1.5, ast)) * (1.0 - smoothstep(0.52, 0.75, length(ds)));
+      }
+
+      float hlTotal = clamp((0.94 * h1 + 0.68 * h2) * hlFade + 0.96 * centerStar, 0.0, 1.0);
+      vec3 finalRgb = mix(base, vec3(1.0), hlTotal);
       e.rgb = min(finalRgb * e.a, vec3(e.a)); // strict premultiplied clamp
       return e;
     }
@@ -871,11 +897,22 @@
       return (sc.y * p.x > sc.x * p.y ? length(p - sc * ra) : abs(length(p) - ra)) - rb;
     }
 
+    // Signed distance to a line segment from a to b (iq) — used for > < squeezed chevron eyes.
+    float sdSeg(vec2 p, vec2 a, vec2 b) {
+      vec2 pa = p - a, ba = b - a;
+      float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+      return length(pa - ba * h);
+    }
+
     // The eye at t (eye-texture uv) with the expression applied, premultiplied.
     vec4 formedEye(vec2 t) {
       bool right = t.x > 0.5 * (uEyeL.x + uEyeR.x);
       vec4 g = right ? uEyeR : uEyeL;
-      float lid = uFormK.x, bend = uFormK.y, cut = uFormK.z;
+      float winkR = right ? uEyeExtra.x : 0.0;
+      float lid = mix(uFormK.x, 0.0, winkR);
+      float bend = mix(uFormK.y, 1.0, winkR);
+      float cut = uFormK.z * (1.0 - winkR);
+      float sqz = uEyeExtra.z;
       vec4 e = vec4(0.0);
       if (lid > 0.04) {
         // Lids: the drawn eye squashed toward its center.
@@ -891,13 +928,20 @@
           e *= smoothstep(-0.6 * uPx, 0.6 * uPx, d);
         }
       }
-      // Closed: a thin rounded line that grows as the lids meet; happy bends it into a ^.
-      float th = (1.0 - smoothstep(0.1, 0.5, lid)) * max(mix(0.2, 0.26, bend) * g.z, 0.9 * uPx);
+      // Closed: thin rounded line, happy ^ arc, or squeezed > < chevron when uEyeExtra.z > 0.
+      float th = (1.0 - smoothstep(0.1, 0.5, lid)) * max(mix(0.2, 0.26, max(bend, sqz)) * g.z, 0.9 * uPx);
       if (th > 0.0) {
         vec2 a = vec2(t.x - g.x, g.y - t.y); // y up
         float hw = 0.92 * g.z;
         float d;
-        if (bend < 0.01) {
+        if (sqz > 0.35 && winkR < 0.2) {
+          // Squeezed > (left eye) and < (right eye) anime chevron arcs pointing inward!
+          float dir = right ? -1.0 : 1.0;
+          vec2 tip = vec2(dir * hw * 0.68, 0.0);
+          vec2 topArm = vec2(-dir * hw * 0.82, hw * 0.62);
+          vec2 botArm = vec2(-dir * hw * 0.82, -hw * 0.62);
+          d = min(sdSeg(a, topArm, tip), sdSeg(a, botArm, tip)) - th * 0.95;
+        } else if (bend < 0.01) {
           d = length(vec2(max(abs(a.x) - hw, 0.0), a.y)) - th;
         } else {
           float S = bend * 0.62 * hw;  // height of the arc
@@ -929,6 +973,17 @@
           if (uEyeStyle > 0.5) e = wuwaEye(e, t, !left, 1.0, 0.0);
         }
         c.rgb = e.rgb + c.rgb * (1.0 - e.a);
+        // Optional bashful rosy cheek-bridge flush during shy action
+        if (uEyeExtra.w > 0.005 && c.a > 0.01) {
+          float midX = 0.5 * (uEyeAt.x + uEyeAt.y);
+          float spanX = max(abs(uEyeAt.y - uEyeAt.x), 0.12);
+          float cy = uEyeAt.z + 0.30 * spanX;
+          float bL = 1.0 - smoothstep(0.0, 0.42 * spanX, length((p - vec2(uEyeAt.x - 0.12 * spanX, cy)) * vec2(1.0, 1.65)));
+          float bR = 1.0 - smoothstep(0.0, 0.42 * spanX, length((p - vec2(uEyeAt.y + 0.12 * spanX, cy)) * vec2(1.0, 1.65)));
+          float bM = 1.0 - smoothstep(0.0, 0.52 * spanX, length((p - vec2(midX, cy - 0.05 * spanX)) * vec2(0.85, 2.2)));
+          float flush = uEyeExtra.w * (1.0 - e.a) * clamp(0.32 * max(bL, bR) + 0.16 * bM, 0.0, 0.36);
+          c.rgb = mix(c.rgb, vec3(0.97, 0.56, 0.60) * c.a, flush);
+        }
       } else if (uEyeMode > 0.5) {
         vec4 m = texture2D(uEyes, vUV);
         float moved = (uForm > 0.5 ? formedEye(vUV - uEyeShift).a : texture2D(uEyes, vUV - uEyeShift).r) * m.g;
@@ -1036,6 +1091,7 @@
         uAnchor: U('uAnchor'),
         uForm: U('uForm'),
         uFormK: U('uFormK'),
+        uEyeExtra: U('uEyeExtra'),
         uEyeL: U('uEyeL'),
         uEyeR: U('uEyeR'),
         uEyeColL: U('uEyeColL'),
@@ -1063,6 +1119,7 @@
       gl.uniform1f(U('uUnlit'), 0);
       gl.uniform1f(U('uAlpha'), 1);
       gl.uniform1f(U('uEyeStyle'), 0);
+      gl.uniform4f(U('uEyeExtra'), 0, 0, 0, 0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.SCISSOR_TEST);
@@ -1365,11 +1422,19 @@
       const eyeMode = !eyes ? 0 : rig.eyes.mode === 'sprite' ? 2 : 1;
       // Expressions reshape the eyes (needs their measured size, see eyeGeometry()).
       const geo = eyes && av.eyeGeo;
-      const form = !!geo && (fx.lid < 0.999 || fx.bend > 0.001 || fx.cut > 0.001);
+      const hasExtraEye = (fx.wink || 0) > 0.001 || (fx.star || 0) > 0.001 || (fx.squeeze || 0) > 0.001 || (fx.shy || 0) > 0.001;
+      const form = !!geo && (fx.lid < 0.999 || fx.bend > 0.001 || fx.cut > 0.001 || (fx.wink || 0) > 0.001 || (fx.squeeze || 0) > 0.001);
       const eyeStyle = av.getAttribute('eye-style') || rig.eyes?.style || 'solid';
-      const wuwaEyes = eyeMode === 2 && !!geo && eyeStyle === 'wuwa';
+      const wuwaEyes = eyeMode === 2 && !!geo && (eyeStyle === 'wuwa' || (fx.star || 0) > 0.001);
       gl.uniform1f(loc.uForm, form ? 1 : 0);
       gl.uniform1f(loc.uEyeStyle, wuwaEyes ? 1 : 0);
+      gl.uniform4f(
+        loc.uEyeExtra,
+        hasExtraEye ? Math.max(0, Math.min(1, fx.wink || 0)) : 0,
+        hasExtraEye ? Math.max(0, Math.min(1.2, fx.star || 0)) : 0,
+        hasExtraEye ? Math.max(0, Math.min(1, fx.squeeze || 0)) : 0,
+        hasExtraEye ? Math.max(0, Math.min(1, fx.shy || 0)) : 0,
+      );
       const lights = eyeMode === 2 ? eyeLights(rig.eyes) : [1, 1];
       const tints = eyeMode === 2 ? eyeTints(rig.eyes) : [null, null];
       if (form || wuwaEyes) {
@@ -1632,7 +1697,7 @@
   // Head (added to the pointer-following pose): yaw / pitch / roll in degrees (+roll = tilt
   // counter-clockwise), x / y offset in model units (1 = the avatar's width, +y = up), sy
   // squash (−0.05 = 5% lower; it gets a little wider to keep its volume).
-  const EYE_CHANNELS = new Set(['lid', 'bend', 'cut']);
+  const EYE_CHANNELS = new Set(['lid', 'bend', 'cut', 'wink', 'star', 'squeeze', 'shy']);
   const BODY_CHANNELS = ['yaw', 'pitch', 'roll', 'x', 'y', 'sy'];
   const LAYERS = ['expr', 'action', 'blink']; // later ones win on the eyes
   const ACTION_MARGIN = 6; // degrees an action may take the head past headYaw / headPitch
@@ -1640,10 +1705,12 @@
 
   // Held expressions (the `expression` attribute): where the eyes rest.
   const EXPRESSIONS = {
-    neutral: { lid: 1, bend: 0, cut: 0 },
-    happy: { lid: 0, bend: 1, cut: 0 },
-    angry: { lid: 0.9, bend: 0, cut: 1 },
-    sleepy: { lid: 0.38, bend: 0, cut: 0 },
+    neutral: { lid: 1, bend: 0, cut: 0, wink: 0, star: 0, squeeze: 0, shy: 0 },
+    happy: { lid: 0, bend: 1, cut: 0, wink: 0, star: 0, squeeze: 0, shy: 0 },
+    angry: { lid: 0.9, bend: 0, cut: 1, wink: 0, star: 0, squeeze: 0, shy: 0 },
+    sleepy: { lid: 0.38, bend: 0, cut: 0, wink: 0, star: 0, squeeze: 0, shy: 0 },
+    wink: { lid: 1, bend: 0, cut: 0, wink: 1, star: 0.55, squeeze: 0, shy: 0.35 },
+    starry: { lid: 1, bend: 0, cut: 0, wink: 0, star: 1, squeeze: 0, shy: 0.25 },
   };
 
   // Curves for the segment that ends at a key: names or cubic-bezier [x1, y1, x2, y2]
@@ -1791,17 +1858,85 @@
         ],
       },
     },
+    // Playful asymmetric wink (😉): right eye curves into ^ while left eye sparkles with a Tacet-Star.
+    wink: {
+      tracks: {
+        wink: [[0, 'from'], [0.11, 1, 'outBack'], [0.96, 1], [1.16, 'base', 'inOut']],
+        star: [[0, 'from'], [0.14, 0.85, 'out'], [0.92, 0.85], [1.16, 'base', 'out']],
+        shy: [[0, 'from'], [0.16, 0.45, 'out'], [0.95, 0.45], [1.18, 'base', 'out']],
+        roll: [[0, 0], [0.18, -9.5, 'outBack'], [0.92, -8], [1.22, 0, 'inOut']],
+        pitch: [[0, 0], [0.18, -3, 'out'], [0.92, -2.5], [1.22, 0]],
+        y: [[0, 0], [0.14, 0.024, 'out'], [0.32, 0, 'in'], [1.22, 0]],
+      },
+    },
+    // Resonator Tacet-Star awakening (✨): glowing 4-point stars bloom in both pupils with a radiant float.
+    starry: {
+      tracks: {
+        star: [[0, 'from'], [0.18, 1.15, 'outBack'], [1.32, 1.05], [1.62, 'base', 'inOut']],
+        shy: [[0, 'from'], [0.22, 0.4, 'out'], [1.30, 0.35], [1.62, 'base', 'out']],
+        lid: [[0, 'from'], [0.10, 1, 'out'], [1.45, 1], [1.62, 'base']],
+        bend: [[0, 'from'], [0.10, 0, 'out'], [1.45, 0], [1.62, 'base']],
+        sy: [[0, 0], [0.09, -0.05, 'out'], [0.24, 0.045, 'out'], [0.48, 0, 'outBack'], [1.62, 0]],
+        y: [[0, 0], [0.09, -0.008, 'out'], [0.28, 0.046, 'out'], [0.85, 0.018, 'inOut'], [1.55, 0, 'inOut'], [1.62, 0]],
+        pitch: [[0, 0], [0.24, -5.5, 'out'], [1.20, -3.5], [1.62, 0]],
+        roll: [[0, 0], [0.45, 5, 'out'], [1.05, -4, 'inOut'], [1.62, 0]],
+      },
+    },
+    // Bashful blush & fidget (//): lowers head, averts gaze, rosy flush on cheeks, gentle shy sway.
+    shy: {
+      tracks: {
+        shy: [[0, 'from'], [0.25, 1, 'out'], [1.55, 1], [1.90, 'base', 'inOut']],
+        lid: [[0, 'from'], [0.22, 0.62, 'out'], [1.50, 0.58], [1.90, 'base', 'out']],
+        bend: [[0, 'from'], [0.20, 0, 'out'], [1.60, 0], [1.90, 'base']],
+        pitch: [[0, 0], [0.28, 7.5, 'out'], [1.52, 6.5], [1.90, 0, 'inOut']],
+        yaw: [[0, 0], [0.30, -8.5, 'out'], [0.82, -4.5, 'inOut'], [1.32, -8, 'inOut'], [1.90, 0, 'inOut']],
+        roll: [[0, 0], [0.35, 5.5, 'inOut'], [0.85, -4.5, 'inOut'], [1.35, 4.5, 'inOut'], [1.90, 0]],
+        x: [[0, 0], [0.35, -0.012], [0.85, 0.012], [1.35, -0.010], [1.90, 0]],
+        sy: [[0, 0], [0.28, -0.028, 'out'], [1.50, -0.022], [1.90, 0]],
+      },
+    },
+    // Dizzy figure-8 wobble (>_<): squeezed chevron eyes + wobbly swirl, shaken off with a double-blink.
+    dizzy: {
+      tracks: {
+        lid: [
+          [0, 'from'], [0.09, 0, 'in'], [1.38, 0],
+          [1.50, 1, 'out'], [1.60, 0, 'in'], [1.72, 1, 'out'], [1.95, 'base', 'out'],
+        ],
+        squeeze: [[0, 'from'], [0.09, 1, 'out'], [1.38, 1], [1.48, 0, 'linear'], [1.95, 'base']],
+        bend: [[0, 'from'], [0.09, 0, 'out'], [1.50, 0], [1.95, 'base']],
+        yaw: [[0, 0], [0.22, -11, 'out'], [0.55, 11, 'inOut'], [0.88, -9, 'inOut'], [1.20, 8, 'inOut'], [1.46, -3, 'out'], [1.70, 0]],
+        pitch: [[0, 0], [0.16, -5], [0.38, 7], [0.72, -5], [1.05, 6], [1.38, 2], [1.72, 0]],
+        roll: [[0, 0], [0.25, 10, 'out'], [0.60, -10, 'inOut'], [0.95, 8, 'inOut'], [1.28, -6, 'inOut'], [1.68, 0]],
+        x: [[0, 0], [0.25, -0.018], [0.60, 0.018], [0.95, -0.014], [1.28, 0.010], [1.68, 0]],
+      },
+    },
+    // Upbeat Resonator greeting bow (👋): cheerful hop up, warm polite bow with ^ ^ smile, springy return.
+    greet: {
+      tracks: {
+        lid: [[0, 'from'], [0.14, 1], [0.26, 0, 'in'], [0.98, 0], [1.18, 'base', 'out'], [1.35, 'base']],
+        bend: [[0, 'from'], [0.22, 0], [0.36, 1, 'outBack'], [0.96, 1], [1.14, 'base', 'in'], [1.35, 'base']],
+        shy: [[0, 'from'], [0.32, 0.35, 'out'], [1.0, 0.35], [1.35, 'base']],
+        y: [[0, 0], [0.16, 0.038, 'out'], [0.34, -0.008, 'in'], [0.92, -0.005], [1.25, 0, 'outBack'], [1.35, 0]],
+        pitch: [[0, 0], [0.16, -4.5, 'out'], [0.42, 9.5, 'outBack'], [0.88, 8.5], [1.28, 0, 'inOut'], [1.35, 0]],
+        sy: [[0, 0], [0.16, 0.025, 'out'], [0.40, -0.035, 'out'], [0.90, -0.02], [1.26, 0, 'outBack'], [1.35, 0]],
+      },
+    },
   };
 
   // Switching the held expression: through a blink when the eye shape changes (close,
   // swap while closed, open into the new one — hides the switch), else a direct morph.
   function expressionClip(from, to) {
-    if (from.bend < 0.01 && to.bend === 0)
+    const needBlink = (from.bend || 0) >= 0.01 || (to.bend || 0) > 0 || Math.abs((from.wink || 0) - (to.wink || 0)) > 0.3;
+    if (!needBlink)
       return {
         tracks: {
-          lid: [[0, from.lid], [0.25, to.lid, 'out']],
-          cut: [[0, from.cut], [0.25, to.cut, 'out']],
-          bend: [[0, from.bend], [0.25, to.bend]],
+          lid: [[0, from.lid], [0.24, to.lid, 'out']],
+          cut: [[0, from.cut], [0.24, to.cut, 'out']],
+          bend: [[0, from.bend], [0.24, to.bend]],
+          wink: [[0, from.wink || 0], [0.24, to.wink || 0, 'out']],
+          star: [[0, from.star || 0], [0.24, to.star || 0, 'out']],
+          squeeze: [[0, from.squeeze || 0], [0.24, to.squeeze || 0, 'out']],
+          shy: [[0, from.shy || 0], [0.24, to.shy || 0, 'out']],
         },
       };
     return {
@@ -1809,6 +1944,10 @@
         lid: [[0, from.lid], [0.1, 0, 'in'], [0.28, to.lid, 'out']],
         bend: [[0, from.bend], [0.1, 0, 'in'], [0.28, to.bend, to.bend > 0 ? 'outBack' : 'out']],
         cut: [[0, from.cut], [0.1, from.cut], [0.11, to.cut, 'linear']],
+        wink: [[0, from.wink || 0], [0.1, 0, 'in'], [0.28, to.wink || 0, 'outBack']],
+        star: [[0, from.star || 0], [0.1, 0], [0.28, to.star || 0, 'out']],
+        squeeze: [[0, from.squeeze || 0], [0.1, 0], [0.28, to.squeeze || 0, 'out']],
+        shy: [[0, from.shy || 0], [0.28, to.shy || 0, 'out']],
       },
     };
   }

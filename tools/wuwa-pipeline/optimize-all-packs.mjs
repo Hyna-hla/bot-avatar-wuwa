@@ -185,17 +185,47 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
         }
         cx.putImageData(id, 0, 0);
 
-        // Composite smooth anti-aliased vector oval blushes (clipped cleanly inside face alpha via source-atop)
+        // Composite airbrushed peach-rose blushes + porcelain cheek glint + delicate mochi jaw warmth (clipped inside face alpha via source-atop)
         cx.save();
         cx.globalCompositeOperation = 'source-atop';
-        cx.fillStyle = 'rgb(' + blushCol.join(',') + ')';
+
+        // 1) Whisper-soft warm rose-peach subsurface glow along the bottom mochi jaw contour
+        const jawGrad = cx.createLinearGradient(0, chinY - coreRx * 0.42, 0, chinY + 4);
+        jawGrad.addColorStop(0, 'rgba(248, 198, 190, 0)');
+        jawGrad.addColorStop(1, 'rgba(246, 186, 180, 0.11)');
+        cx.fillStyle = jawGrad;
+        cx.fillRect(Math.max(0, fcx - coreRx * 1.3), Math.max(0, chinY - coreRx * 0.45), coreRx * 2.6, coreRx * 0.55);
+
+        // 2) Airbrushed elliptical radial peach-rose blushes + crisp anime porcelain cheek highlight dot
+        const bRx = blushRx * 1.32;
+        const bRy = blushRy * 1.35;
         for (const sgn of [-1, 1]) {
+          const bx = fcx + sgn * blushDx;
+          cx.save();
+          cx.translate(bx, blushY);
+          cx.scale(bRx, bRy);
+          const rg = cx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
+          rg.addColorStop(0, 'rgba(' + blushCol.join(',') + ', 0.80)');
+          rg.addColorStop(0.52, 'rgba(' + blushCol.join(',') + ', 0.38)');
+          rg.addColorStop(1, 'rgba(' + blushCol.join(',') + ', 0)');
+          cx.fillStyle = rg;
           cx.beginPath();
-          cx.ellipse(fcx + sgn * blushDx, blushY, blushRx, blushRy, 0, 0, Math.PI * 2);
+          cx.arc(0, 0, 1, 0, Math.PI * 2);
           cx.fill();
+          cx.restore();
+
+          // Tiny tilted porcelain cheek catchlight oval on upper-outer blush
+          cx.save();
+          cx.translate(bx + sgn * blushRx * 0.28, blushY - blushRy * 0.24);
+          cx.rotate(sgn * -0.25);
+          cx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+          cx.beginPath();
+          cx.ellipse(0, 0, Math.max(3.6, blushRx * 0.11), Math.max(2.1, blushRy * 0.11), 0, 0, Math.PI * 2);
+          cx.fill();
+          cx.restore();
         }
 
-        // Optional clean vector forehead diamond mark (for Qingxiao!)
+        // 3) Optional two-tone luminous celadon-jade forehead diamond mark (for Qingxiao!)
         if (opts.foreheadDiamond) {
           const { x: dx, y: dy, rx: drx, ry: dry, color } = opts.foreheadDiamond;
           cx.fillStyle = color;
@@ -204,6 +234,15 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
           cx.lineTo(dx + drx, dy);
           cx.lineTo(dx, dy + dry);
           cx.lineTo(dx - drx, dy);
+          cx.closePath();
+          cx.fill();
+          // Luminous crystalline inner core
+          cx.fillStyle = 'rgba(226, 255, 250, 0.72)';
+          cx.beginPath();
+          cx.moveTo(dx, dy - dry * 0.56);
+          cx.lineTo(dx + drx * 0.52, dy);
+          cx.lineTo(dx, dy + dry * 0.56);
+          cx.lineTo(dx - drx * 0.52, dy);
           cx.closePath();
           cx.fill();
         }
@@ -441,9 +480,21 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const pureVisSkinQ = mapMask(n, i => F.a[i] > 0.98 && faceMask[i] && dE(PF, i, skinLab) < 7 && !featureGuard[i]);
     const { d2: d2SkinQ } = edt(pureVisSkinQ, w, h);
 
+    // Celestial ice-blue anisotropic angel-ring hair sheen for Qingxiao (100% deterministic from immutable F!)
+    const sheenQx = (r, g, b, x, y) => {
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (lum < 0.42) return [r, g, b]; // keep dark parting & cel lines crisp
+      const yArc = 316 + 0.0011 * (x - 508) * (x - 508);
+      const band = Math.exp(-0.5 * ((y - yArc) / 21) ** 2) * (1 - smoothstep(185, 275, Math.abs(x - 508)));
+      const wave = 0.62 + 0.38 * Math.cos((x - 508) * 0.065);
+      const k = band * wave * 0.42;
+      if (k <= 0.005) return [r, g, b];
+      return [r * (1 - k) + 216 * k, g * (1 - k) + 240 * k, b * (1 - k) + 255 * k];
+    };
+
     const hairUrl = OPT.toPng(w, h, i => {
       if (featureGuard[i]) return [0, 0, 0, 0];
-      const y = (i / w) | 0;
+      const x = i % w, y = (i / w) | 0;
       if (faceMask[i]) {
         if (y > 655 && PF.L[i] > 82) return [0, 0, 0, 0];
         if (d2HairRawQ[i] > 3 * 3 || d2Donor[i] > 18 * 18 || F.a[i] < 0.1) return [0, 0, 0, 0];
@@ -451,9 +502,11 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
         if (!pureVisSkinQ[i] && d2SkinQ[i] > 14 && dE(PF, i, skinLab) > 14) {
           if (hornRegion[i] || inRibbonZone(i)) {
             const j = nearDonor[i];
-            return [F.r[j], F.g[j], F.b[j], 1];
+            const [sr, sg, sb] = sheenQx(F.r[j], F.g[j], F.b[j], x, y);
+            return [sr, sg, sb, 1];
           }
-          return [F.r[i], F.g[i], F.b[i], F.a[i]];
+          const [sr, sg, sb] = sheenQx(F.r[i], F.g[i], F.b[i], x, y);
+          return [sr, sg, sb, F.a[i]];
         }
         // Only within the 3.5px anti-aliased skin border: exact continuous linear unmixing!
         const j = nearDonor[i];
@@ -463,15 +516,18 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
         if (len2 < 100) return [0, 0, 0, 0];
         const a = clamp01(((F.r[i] - skin[0]) * dr + (F.g[i] - skin[1]) * dg + (F.b[i] - skin[2]) * db) / len2);
         if (a < 0.08) return [0, 0, 0, 0];
-        return [cr, cg, cb, a * F.a[i]];
+        const [sr, sg, sb] = sheenQx(cr, cg, cb, x, y);
+        return [sr, sg, sb, a * F.a[i]];
       }
       // Outside face: hanging cheek locks + upper root blend (inpainting clean blue hair under horn bases!)
       if (!rootGrow[i]) return [0, 0, 0, 0];
       if (hornRegion[i] || inRibbonZone(i)) {
         const j = nearDonor[i];
-        return [F.r[j], F.g[j], F.b[j], B0.a[i] * clamp01(rootFeather[i] * 2 - 0.5)];
+        const [sr, sg, sb] = sheenQx(F.r[j], F.g[j], F.b[j], x, y);
+        return [sr, sg, sb, B0.a[i] * clamp01(rootFeather[i] * 2 - 0.5)];
       }
-      return [F.r[i], F.g[i], F.b[i], F.a[i] * clamp01(rootFeather[i] * 2 - 0.5)];
+      const [sr, sg, sb] = sheenQx(F.r[i], F.g[i], F.b[i], x, y);
+      return [sr, sg, sb, F.a[i] * clamp01(rootFeather[i] * 2 - 0.5)];
     });
 
     // 5. Clean back.png: keep the smooth upper dome down to y = 595 (covering temples & cheeks behind tufts),
@@ -601,18 +657,45 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const pureVisSkinL = mapMask(n, i => F.a[i] > 0.98 && faceMask[i] && dE(PF, i, skinLab) < 7 && !eyeGuard[i]);
     const { d2: d2SkinL } = edt(pureVisSkinL, w, h);
 
+    // Official Lily hair luster & lavender-to-sakura-rose tip ombré (100% deterministic from immutable F!)
+    const gradeLilyHair = (r, g, b, x, y) => {
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (lum < 0.44) return [r, g, b];
+      let nr = r, ng = g, nb = b;
+      // 1) Silky periwinkle-white angel-ring crown highlight arc below lily flower wreath
+      const yArc = 372 + 0.0012 * (x - 512) * (x - 512);
+      const sheen = Math.exp(-0.5 * ((y - yArc) / 20) ** 2) * (1 - smoothstep(140, 230, Math.abs(x - 512))) * (0.65 + 0.35 * Math.cos((x - 512) * 0.07)) * 0.38;
+      if (sheen > 0.005) {
+        nr = nr * (1 - sheen) + 245 * sheen;
+        ng = ng * (1 - sheen) + 238 * sheen;
+        nb = nb * (1 - sheen) + 255 * sheen;
+      }
+      // 2) Signature warm sakura-rose blush on lower bang tips (y ∈ [490, 595]) & hanging curl tips (y > 675)!
+      const bangRose = (1 - smoothstep(95, 175, Math.abs(x - 510))) * smoothstep(475, 560, y) * (1 - smoothstep(585, 620, y)) * 0.44;
+      const curlRose = smoothstep(665, 835, y) * 0.50;
+      const roseW = Math.max(bangRose, curlRose) * smoothstep(0.45, 0.68, lum);
+      if (roseW > 0.005) {
+        nr = nr * (1 - roseW) + 248 * roseW;
+        ng = ng * (1 - roseW) + 174 * roseW;
+        nb = nb * (1 - roseW) + 214 * roseW;
+      }
+      return [nr, ng, nb];
+    };
+
     const hairUrl = OPT.toPng(w, h, i => {
       if (eyeGuard[i]) return [0, 0, 0, 0];
-      const y = (i / w) | 0;
+      const x = i % w, y = (i / w) | 0;
       if (faceMask[i]) {
         if (y > 595 && PF.L[i] > 82 && F.r[i] > F.g[i] + 10 && dE(PF, i, skinLab) < 26) return [0, 0, 0, 0];
         if (d2Donor[i] > 18 * 18 || F.a[i] < 0.1) return [0, 0, 0, 0];
         if (!pureVisSkinL[i] && d2SkinL[i] > 14 && dE(PF, i, skinLab) > 14) {
           if (flowerMask[i] || veilMask[i]) {
             const j = nearDonor[i];
-            return [F.r[j], F.g[j], F.b[j], 1];
+            const [gr, gg, gb] = gradeLilyHair(F.r[j], F.g[j], F.b[j], x, y);
+            return [gr, gg, gb, 1];
           }
-          return [F.r[i], F.g[i], F.b[i], F.a[i]];
+          const [gr, gg, gb] = gradeLilyHair(F.r[i], F.g[i], F.b[i], x, y);
+          return [gr, gg, gb, F.a[i]];
         }
         const j = nearDonor[i];
         const cr = F.r[j], cg = F.g[j], cb = F.b[j];
@@ -621,23 +704,27 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
         if (len2 < 80) return [0, 0, 0, 0];
         const a = clamp01(((F.r[i] - skin[0]) * dr + (F.g[i] - skin[1]) * dg + (F.b[i] - skin[2]) * db) / len2);
         if (a < 0.08) return [0, 0, 0, 0];
-        return [cr, cg, cb, a * F.a[i]];
+        const [gr, gg, gb] = gradeLilyHair(cr, cg, cb, x, y);
+        return [gr, gg, gb, a * F.a[i]];
       }
-      if (hairRegion[i]) return [F.r[i], F.g[i], F.b[i], F.a[i]];
+      if (hairRegion[i]) {
+        const [gr, gg, gb] = gradeLilyHair(F.r[i], F.g[i], F.b[i], x, y);
+        return [gr, gg, gb, F.a[i]];
+      }
       if (flowerMask[i] && hairCushion[i] && headInner[i]) {
         const j = nearDonor[i];
-        return [F.r[j], F.g[j], F.b[j], 1];
+        const [gr, gg, gb] = gradeLilyHair(F.r[j], F.g[j], F.b[j], x, y);
+        return [gr, gg, gb, 1];
       }
       return [0, 0, 0, 0];
     });
 
-    // 5. Smooth lavender back.png reaching up under the top black lace veil (y >= 175, inset 14px inside veil outer border so purple hair shows cleanly between flowers & veil!)
+    // 5. Shaded 3D lavender-to-rose back.png reaching up under the top black lace veil
     const veilInner = erode(mapMask(n, i => F.a[i] > 0.5), w, h, 14);
     const backMask = mapMask(n, i => {
       const x = i % w, y = (i / w) | 0;
       if (y > chinY - 12 && x > 345 && x < 679 && !faceMask[i]) return false;
       if (faceMask[i]) return true;
-      // Keep inside inner left boundary x >= 215 so big left lily flower petals protruding left never have back hair behind their outer tips
       return veilInner[i] && y >= 175 && y < 650 && x >= 215 && x <= 810;
     });
     const backSoft = blur(Float32Array.from(backMask), w, h, 2.0);
@@ -646,7 +733,8 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       if (a <= 0.01) return [0, 0, 0, 0];
       const y = (i / w) | 0;
       if (faceMask[i] && y > 480) return [138, 115, 178, a];
-      return [196, 176, 234, a];
+      const t = smoothstep(220, 640, y);
+      return [208 + 20 * t, 190 - 16 * t, 244 - 22 * t, a];
     });
 
     window.__lyOut = { faceUrl: faceRes.url, frontExtraUrl, hairUrl, backUrl };
@@ -736,19 +824,34 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       return [B.r[i], B.g[i], B.b[i], B.a[i]];
     });
 
+    // Idempotent sakura angel-ring hair sheen for Denia (derived directly from immutable F!)
+    const purePinkF_dn = erode(mapMask(n, i => F.a[i] > 0.98 && !faceMask[i] && !feMask[i] && isPinkHair(i)), w, h, 2);
+    const { near: nearPinkF_dn } = edt(purePinkF_dn, w, h);
+    const sheenDenia = (r, g, b, x, y) => {
+      if (!(r > 205 && r - g > 20)) return [r, g, b];
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (lum < 0.52) return [r, g, b];
+      const yArc = 382 + 0.0012 * (x - 492) * (x - 492);
+      const band = Math.exp(-0.5 * ((y - yArc) / 18) ** 2) * (1 - smoothstep(135, 215, Math.abs(x - 492)));
+      const wave = 0.65 + 0.35 * Math.cos((x - 492) * 0.075);
+      const k = band * wave * 0.42;
+      if (k <= 0.005) return [r, g, b];
+      return [r * (1 - k) + 255 * k, g * (1 - k) + 240 * k, b * (1 - k) + 246 * k];
+    };
+
     const hairUrl = OPT.toPng(w, h, i => {
+      const x = i % w, y = (i / w) | 0;
       if (wingBowMask[i] && !H0.a[i]) return [0, 0, 0, 0];
       if ((gemCushion[i] || hbCushion[i]) && h0Dil[i]) {
-        const j = nearPinkH[i];
-        return [H0.r[j], H0.g[j], H0.b[j], Math.max(H0.a[i], headbandMask[i] || gemMask[i] ? 1 : H0.a[i])];
+        const j = nearPinkF_dn[i];
+        const [sr, sg, sb] = sheenDenia(F.r[j], F.g[j], F.b[j], x, y);
+        return [sr, sg, sb, Math.max(H0.a[i], headbandMask[i] || gemMask[i] ? 1 : H0.a[i])];
       }
       if (H0.a[i] <= 0.01) return [0, 0, 0, 0];
-      // Clean any pale skin bleed on thin bangs tips over faceMask
-      if (faceMask[i] && H0.a[i] < 0.85) {
-        const j = nearPinkH[i];
-        return [H0.r[j], H0.g[j], H0.b[j], H0.a[i]];
-      }
-      return [H0.r[i], H0.g[i], H0.b[i], H0.a[i]];
+      const useF = F.a[i] > 0.9 && !feMask[i] && (!faceMask[i] || H0.a[i] > 0.86);
+      const base = useF ? [F.r[i], F.g[i], F.b[i]] : [F.r[nearPinkF_dn[i]], F.g[nearPinkF_dn[i]], F.b[nearPinkF_dn[i]]];
+      const [sr, sg, sb] = sheenDenia(base[0], base[1], base[2], x, y);
+      return [sr, sg, sb, H0.a[i]];
     });
 
     window.__dnOut = { faceUrl: faceRes.url, frontExtraUrl, backUrl, hairUrl };
@@ -1186,20 +1289,49 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       outerInset,
       blushColor: [249, 198, 196],
     });
-    const pureDarkH = erode(mapMask(n, i => H0.a[i] > 0.95), w, h, 1);
-    const { near: nearH } = edt(pureDarkH, w, h);
-    // Inpaint dark hair cushion under the two upper gold bar hairpins (y < 540)
+    // 6. ROVER-FEMALE & 7. ROVER-MALE — Spotless face + Moonlight Slate-Jade Anisotropic Angel-Ring Hair Sheen (100% idempotent from immutable F!)
+    const pureDarkF_rf = erode(mapMask(n, i => F.a[i] > 0.98 && !faceRes.cleanMask[i] && FE0.a[i] < 0.2 && F.r[i] < 95 && F.b[i] < 105), w, h, 1);
+    const { near: nearDarkF_rf } = edt(pureDarkF_rf, w, h);
+    const silEroded_rf = erode(mapMask(n, k => F.a[k] > 0.5), w, h, 12);
+    const outerRim_rf = mapMask(n, i => F.a[i] > 0.5 && !silEroded_rf[i]);
     const pinCushion = dilate(mapMask(n, i => FE0.a[i] > 0.3 && ((i / w) | 0) < 540), w, h, 8);
+
+    const sheenRover = (r, g, b, x, y, cxArc, cyArc, isRim) => {
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      // Leave crisp near-black cel outlines (lum < 0.12) and bright platinum-silver streaks (lum > 0.48) untouched!
+      if (lum < 0.12 || lum > 0.48) return [r, g, b];
+      const yArc = cyArc + 0.00115 * (x - cxArc) * (x - cxArc);
+      const band = Math.exp(-0.5 * ((y - yArc) / 22) ** 2) * (1 - L.smoothstep(175, 265, Math.abs(x - cxArc)));
+      const strandWave = 0.58 + 0.42 * Math.cos((x - cxArc) * 0.085);
+      const rimLift = isRim && y < 520 ? 0.22 * (1 - L.smoothstep(200, 520, y)) : 0;
+      const k = Math.min(0.62, band * strandWave * 0.52 + rimLift);
+      if (k <= 0.004) return [r, g, b];
+      // Cool Kuro-style moonlight slate-jade highlight (#788896) so dark hair pops vividly on dark desktops!
+      return [r * (1 - k) + 122 * k, g * (1 - k) + 136 * k, b * (1 - k) + 148 * k];
+    };
 
     return {
       faceUrl: faceRes.url,
-      backUrl: OPT.toPng(w, h, i => [B0.r[i], B0.g[i], B0.b[i], B0.a[i]]),
+      backUrl: OPT.toPng(w, h, i => {
+        if (B0.a[i] <= 0.01) return [0, 0, 0, 0];
+        const x = i % w, y = (i / w) | 0;
+        const useF = F.a[i] > 0.9 && !faceRes.cleanMask[i] && FE0.a[i] < 0.2;
+        const src = useF ? [F.r[i], F.g[i], F.b[i]] : [F.r[nearDarkF_rf[i]], F.g[nearDarkF_rf[i]], F.b[nearDarkF_rf[i]]];
+        const [sr, sg, sb] = faceRes.cleanMask[i] ? [34, 37, 42] : sheenRover(src[0], src[1], src[2], x, y, 502, 342, outerRim_rf[i]);
+        return [sr, sg, sb, B0.a[i]];
+      }),
       hairUrl: OPT.toPng(w, h, i => {
+        const x = i % w, y = (i / w) | 0;
         if (pinCushion[i] && B0.a[i] > 0.5) {
-          const j = nearH[i];
-          return [H0.r[j], H0.g[j], H0.b[j], 1];
+          const j = nearDarkF_rf[i];
+          const [sr, sg, sb] = sheenRover(F.r[j], F.g[j], F.b[j], x, y, 502, 342, false);
+          return [sr, sg, sb, 1];
         }
-        return [H0.r[i], H0.g[i], H0.b[i], H0.a[i]];
+        if (H0.a[i] <= 0.01) return [0, 0, 0, 0];
+        const useF = F.a[i] > 0.9 && (!faceRes.cleanMask[i] || H0.a[i] > 0.88) && FE0.a[i] < 0.2;
+        const base = useF ? [F.r[i], F.g[i], F.b[i]] : [F.r[nearDarkF_rf[i]], F.g[nearDarkF_rf[i]], F.b[nearDarkF_rf[i]]];
+        const [sr, sg, sb] = sheenRover(base[0], base[1], base[2], x, y, 502, 342, outerRim_rf[i]);
+        return [sr, sg, sb, H0.a[i]];
       }),
       frontExtraUrl: OPT.toPng(w, h, i => [FE0.r[i], FE0.g[i], FE0.b[i], FE0.a[i]]),
     };
@@ -1239,14 +1371,44 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     });
     const wideSoft = L.blur(Float32Array.from(wideHair), w, h, 2.0);
 
+    const pureDarkF_rm = erode(mapMask(n, i => F.a[i] > 0.98 && !faceRes.cleanMask[i] && F.r[i] < 95 && F.b[i] < 105), w, h, 1);
+    const { near: nearDarkF_rm } = L.edt(pureDarkF_rm, w, h);
+    const silEroded_rm = erode(mapMask(n, k => F.a[k] > 0.5), w, h, 12);
+    const outerRim_rm = mapMask(n, i => F.a[i] > 0.5 && !silEroded_rm[i]);
+    const sheenRoverM = (r, g, b, x, y, isRim) => {
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (lum < 0.12 || lum > 0.48) return [r, g, b];
+      const yArc = 334 + 0.0011 * (x - 510) * (x - 510);
+      const band = Math.exp(-0.5 * ((y - yArc) / 23) ** 2) * (1 - L.smoothstep(185, 280, Math.abs(x - 510)));
+      const strandWave = 0.58 + 0.42 * Math.cos((x - 510) * 0.082);
+      const rimLift = isRim && y < 530 ? 0.22 * (1 - L.smoothstep(190, 530, y)) : 0;
+      const k = Math.min(0.62, band * strandWave * 0.52 + rimLift);
+      if (k <= 0.004) return [r, g, b];
+      return [r * (1 - k) + 122 * k, g * (1 - k) + 136 * k, b * (1 - k) + 148 * k];
+    };
+
     return {
       faceUrl: faceRes.url,
-      backUrl: OPT.toPng(w, h, i => [B0.r[i], B0.g[i], B0.b[i], B0.a[i]]),
+      backUrl: OPT.toPng(w, h, i => {
+        if (B0.a[i] <= 0.01) return [0, 0, 0, 0];
+        const x = i % w, y = (i / w) | 0;
+        const useF = F.a[i] > 0.9 && !faceRes.cleanMask[i];
+        const src = useF ? [F.r[i], F.g[i], F.b[i]] : [F.r[nearDarkF_rm[i]], F.g[nearDarkF_rm[i]], F.b[nearDarkF_rm[i]]];
+        const [sr, sg, sb] = faceRes.cleanMask[i] ? [34, 37, 42] : sheenRoverM(src[0], src[1], src[2], x, y, outerRim_rm[i]);
+        return [sr, sg, sb, B0.a[i]];
+      }),
       hairUrl: OPT.toPng(w, h, i => {
-        if (H0.a[i] > 0.05) return [H0.r[i], H0.g[i], H0.b[i], H0.a[i]];
+        const x = i % w, y = (i / w) | 0;
+        if (H0.a[i] > 0.05) {
+          const useF = F.a[i] > 0.9 && (!faceRes.cleanMask[i] || H0.a[i] > 0.88);
+          const base = useF ? [F.r[i], F.g[i], F.b[i]] : [F.r[nearDarkF_rm[i]], F.g[nearDarkF_rm[i]], F.b[nearDarkF_rm[i]]];
+          const [sr, sg, sb] = sheenRoverM(base[0], base[1], base[2], x, y, outerRim_rm[i]);
+          return [sr, sg, sb, H0.a[i]];
+        }
         if (wideHair[i]) {
-          const j = nearH[i];
-          return [H0.r[j], H0.g[j], H0.b[j], L.clamp01(wideSoft[i])];
+          const j = nearDarkF_rm[i];
+          const [sr, sg, sb] = sheenRoverM(F.r[j], F.g[j], F.b[j], x, y, false);
+          return [sr, sg, sb, L.clamp01(wideSoft[i])];
         }
         return [0, 0, 0, 0];
       }),

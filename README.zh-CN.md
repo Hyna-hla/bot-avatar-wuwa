@@ -25,8 +25,8 @@
   - 内置 **7 位精修角色**：**守岸人、爱弥斯、清宵、莉莉、达妮娅、女漂泊者、男漂泊者**；
   - 在线 **Maker 工坊** 一键导出单文件 `.json` 角色包 —— **直接把 `.json` 拖进 Windows 桌宠窗口，或在手机端点击「+ 导入角色包(.json)」**，即可把今汐、长离、椿、珂莱塔、卡提希娅、赞妮等任意角色请上你的桌面！
 - 💎 **6 层 2.5D WebGL 超采样渲染引擎 (`@bot-avatar/core`)**
-  - 6 层立体拓扑：`backExtra`（悬浮星蝶/全息光环/发簪）→ `backShell + back`（3D 后脑球壳与抬头防阴影内收）→ `face + wuwaEye`（双追光灵动瞳）→ `hair`（弹簧物理鬓发）→ `frontExtra`（逐材质半透明星纱/双角/花环）；
-  - 2× 硬件超采样（**4× SSAA**）+ 后脑掠射角亚像素抗锯齿 + 9 种程序化着色器动作（`happy` / `curious` 歪头 / `cheer` 应援 / `surprised` 惊喜 / `doze` 打盹 / `nod` / `shake` / `angry` / `blink`）。
+  - 6 层立体拓扑：`backExtra`（悬浮星蝶/全息光环/发簪）→ `backShell + back`（3D 后脑球壳与抬头防阴影内收）→ `face + wuwaEye Gen-2`（星芒宝石瞳 + 喷枪蜜桃腮红）→ `hair`（弹簧物理鬓发 + 天使环发丝高光）→ `frontExtra`（逐材质半透明星纱/双角/花环）；
+  - 2× 硬件超采样（**4× SSAA**）+ 后脑掠射角亚像素抗锯齿 + **14 种程序化着色器动作**（`wink` 单眼俏皮 / `starry` 共鸣星芒眼 / `shy` 害羞脸红 / `dizzy` 摇晃眩晕 `><` / `greet` 鞠躬问好 / `cheer` 应援 / `curious` 歪头 / `doze` 打盹 / `surprised` / `happy` / `nod` / `shake` / `angry` / `blink`）与 **6 种常驻神态**。
 
 ---
 
@@ -44,7 +44,7 @@ pnpm pet
 # 3. 打包独立便携版 Windows .exe（输出至 apps/desktop-pet/release/WuWaBotPet-win32-x64/WuWaBotPet.exe）
 pnpm pet:exe
 
-# 4. 打包签名 Android 手机版 .apk（需安装 JDK 17+，输出至 apps/mobile-pet/release/WuWa-Mobile-Pet-v1.1.0.apk）
+# 4. 打包签名 Android 手机版 .apk（需安装 JDK 17+，输出至 apps/mobile-pet/release/WuWa-Mobile-Pet-v1.2.0.apk）
 pnpm pet:apk
 
 # 5. 启动 Web 在线角色制作工坊与交互工作台 (http://127.0.0.1:5173)
@@ -67,7 +67,7 @@ pnpm dev
 | **`Ctrl + Shift + K`** | 全局快捷键：立即切换下一位共鸣者 |
 | **`Ctrl + Shift + M`** | 全局快捷键：开启 / 解除 **锁定全穿透幽灵模式** |
 
-### Android 手机端 (`WuWa-Mobile-Pet-v1.1.0.apk`)
+### Android 手机端 (`WuWa-Mobile-Pet-v1.2.0.apk`)
 - **开启桌面悬浮窗**：打开 App 点击右上角 **「开启桌面悬浮窗」**，首次授予「显示在其他应用上层」权限后即可悬浮于任何应用上方；
 - **悬浮窗手势**：**按住拖动**位置 · **单点**触发动作 · **双击**直接在桌面切换下一位角色（通知栏亦支持一键换人与关闭）；
 - **自定义角色管理**：在底部角色栏滑到最右点击 **`+ 导入角色包(.json)`** 即可导入（长按自定义角色标签 0.8 秒可移除）。

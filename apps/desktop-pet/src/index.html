@@ -4,6 +4,9 @@
   <meta charset="utf-8" />
   <title>WuWa Desktop Pet</title>
   <style>
+    :root {
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
     * {
       box-sizing: border-box;
       user-select: none;
@@ -28,7 +31,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: opacity 0.22s ease;
+      transition: opacity 180ms var(--ease-out);
     }
     #stage.ghost {
       opacity: 0.86;
@@ -50,13 +53,13 @@
       position: absolute;
       top: 10px;
       left: 50%;
-      transform: translateX(-50%) translateY(6px) scale(0.95);
-      max-width: 90%;
+      transform: translateX(-50%) translateY(6px) scale(0.96);
+      max-width: 92%;
       padding: 6px 13px;
       border-radius: 999px;
-      background: rgba(16, 20, 32, 0.86);
-      border: 1px solid rgba(140, 226, 255, 0.38);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+      background: rgba(14, 18, 30, 0.88);
+      border: 1px solid rgba(140, 226, 255, 0.40);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
       color: #f4f8ff;
       font-size: 12.5px;
       line-height: 1.35;
@@ -65,16 +68,80 @@
       text-overflow: ellipsis;
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-      z-index: 10;
+      transition:
+        opacity 180ms var(--ease-out),
+        transform 180ms var(--ease-out);
+      z-index: 12;
     }
     #bubble.visible {
       opacity: 1;
       transform: translateX(-50%) translateY(0) scale(1);
     }
+    /* Solaris-3 Floating Quick Dock: only visible when hovering over the pet */
+    #quickDock {
+      position: absolute;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%) translateY(6px) scale(0.96);
+      transform-origin: bottom center;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px 6px;
+      border-radius: 999px;
+      background: rgba(13, 17, 28, 0.88);
+      border: 1px solid rgba(135, 224, 255, 0.34);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+      opacity: 0;
+      pointer-events: none;
+      transition:
+        opacity 160ms var(--ease-out),
+        transform 160ms var(--ease-out);
+      z-index: 15;
+    }
+    #quickDock.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+    .dock-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: #d8ebff;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition:
+        transform 130ms var(--ease-out),
+        background-color 130ms var(--ease-out),
+        color 130ms var(--ease-out);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .dock-btn:hover {
+        background: rgba(125, 222, 255, 0.22);
+        color: #ffffff;
+        transform: translateY(-1px);
+      }
+    }
+    .dock-btn:active {
+      transform: scale(0.93);
+    }
+    .dock-sep {
+      width: 1px;
+      height: 14px;
+      background: rgba(155, 190, 235, 0.24);
+      margin: 0 2px;
+    }
     #hud {
       position: absolute;
-      bottom: 8px;
+      bottom: 42px;
       left: 50%;
       transform: translateX(-50%);
       display: none;
@@ -82,10 +149,10 @@
       gap: 8px;
       padding: 3px 10px;
       border-radius: 999px;
-      background: rgba(14, 18, 28, 0.82);
+      background: rgba(14, 18, 28, 0.84);
       border: 1px solid rgba(125, 226, 255, 0.32);
       color: #d9f2ff;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 600;
       letter-spacing: 0.2px;
       white-space: nowrap;
@@ -95,6 +162,19 @@
     #hud.visible {
       display: inline-flex;
     }
+    @media (prefers-reduced-motion: reduce) {
+      #bubble,
+      #quickDock,
+      .dock-btn {
+        transition: opacity 140ms ease, background-color 140ms ease;
+      }
+      #bubble,
+      #bubble.visible,
+      #quickDock,
+      #quickDock.visible {
+        transform: translateX(-50%);
+      }
+    }
   </style>
 </head>
 <body>
@@ -102,6 +182,18 @@
     <div id="bubble"></div>
     <bot-avatar id="pet" blink="auto"></bot-avatar>
     <div id="hud"></div>
+    <div id="quickDock" aria-label="快捷交互栏">
+      <button class="dock-btn" data-nav="-1" title="上一位共鸣者">‹</button>
+      <span class="dock-sep"></span>
+      <button class="dock-btn" data-act="wink" title="俏皮眨眼">😉</button>
+      <button class="dock-btn" data-act="starry" title="共鸣觉醒">✦</button>
+      <button class="dock-btn" data-act="shy" title="害羞脸红">//</button>
+      <button class="dock-btn" data-act="cheer" title="元气应援">♪</button>
+      <button class="dock-btn" data-act="greet" title="打招呼">👋</button>
+      <span class="dock-sep"></span>
+      <button class="dock-btn" data-nav="1" title="下一位共鸣者">›</button>
+      <button class="dock-btn" id="dockMenu" title="更多设置与波片追踪">☰</button>
+    </div>
   </div>
 
   <script src="../vendor/bot-avatar.js"></script>
@@ -111,9 +203,10 @@
       const stage = document.getElementById('stage');
       const bubble = document.getElementById('bubble');
       const hud = document.getElementById('hud');
+      const quickDock = document.getElementById('quickDock');
+      const dockMenu = document.getElementById('dockMenu');
       const loadedPacks = new Set();
 
-      // Disable built-in DOM pointerleave -> rest() fighting with OS global cursor hook
       pet.unbindTracking?.();
 
       let currentState = {
@@ -124,24 +217,43 @@
       };
 
       const REACTIONS = [
-        { clip: 'happy', lines: ['哼哼~ ♪', '今天也很开心！', '收到你的信号啦~'] },
-        { clip: 'curious', lines: ['嗯？怎么啦？', '歪头盯——', '有什么新发现吗？'] },
+        { clip: 'wink', lines: ['眨眨眼~ 收到我的信号了吗？', '哼哼，默契满分~ 😉'] },
+        { clip: 'starry', lines: ['共鸣频率上升中！✦', '发现好东西啦！', '眼睛亮晶晶~'] },
+        { clip: 'happy', lines: ['今天也很开心！', '收到你的信号啦~ ♪'] },
         { clip: 'cheer', lines: ['为你加油打气~ ♪', '冲呀漂泊者！', '状态满格！'] },
-        { clip: 'nod', lines: ['嗯嗯，我在听。', '明白啦。', '没问题！'] },
+        { clip: 'greet', lines: ['你好呀漂泊者！', '随时听候调遣~'] },
+        { clip: 'curious', lines: ['嗯？怎么啦？', '歪头盯——'] },
+        { clip: 'shy', lines: ['呜…别一直盯着看啦…', '有点不好意思呢…'] },
         { clip: 'surprised', lines: ['哇！发现声匣了吗？！', '精神一振！'] },
         { clip: 'doze', lines: ['呼…差点睡着了…', '唔…我没打瞌睡哦！'] },
-        { clip: 'shake', lines: ['唔，不是这样哦~', '摇摇头~'] },
         { clip: 'angry', lines: ['别戳太多下啦！', '哼！(鼓脸)'] },
       ];
       let reactionIdx = 0;
       let toastTimer = 0;
+      let dockHideTimer = 0;
+      let dockVisible = false;
 
-      function showToast(text, duration = 2600) {
+      function showToast(text, duration = 2400) {
         if (!text) return;
         bubble.textContent = text;
         bubble.classList.add('visible');
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => bubble.classList.remove('visible'), duration);
+      }
+
+      function setDockVisible(show) {
+        clearTimeout(dockHideTimer);
+        if (show) {
+          if (!dockVisible) {
+            dockVisible = true;
+            quickDock.classList.add('visible');
+          }
+        } else if (dockVisible) {
+          dockHideTimer = setTimeout(() => {
+            dockVisible = false;
+            quickDock.classList.remove('visible');
+          }, 380);
+        }
       }
 
       async function ensureCharacterLoaded(id) {
@@ -155,8 +267,15 @@
         }
       }
 
-      // Exact O(1) pixel-level alpha hit-test on <bot-avatar>'s internal 2D display canvas
+      function isPointInDock(clientX, clientY) {
+        if (!dockVisible) return false;
+        const r = quickDock.getBoundingClientRect();
+        return clientX >= r.left - 4 && clientX <= r.right + 4 && clientY >= r.top - 6 && clientY <= r.bottom + 4;
+      }
+
+      // Exact O(1) pixel-level alpha hit-test on <bot-avatar>'s internal 2D display canvas + Quick Dock rect
       function isOpaquePixelAt(clientX, clientY) {
+        if (isPointInDock(clientX, clientY)) return true;
         const cv = pet.canvas;
         const ctx = pet.ctx;
         if (!cv || !ctx || !cv.width || !cv.height) return false;
@@ -180,14 +299,34 @@
         }
       }
 
-      // Head-pat gesture: rubbing back and forth over the upper crown 3 times triggers happy (^ ^)
+      // Quick Dock button actions
+      quickDock.addEventListener('pointerdown', (e) => e.stopPropagation());
+      for (const btn of quickDock.querySelectorAll('[data-act]')) {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const act = btn.getAttribute('data-act');
+          pet.play?.(act);
+        });
+      }
+      for (const btn of quickDock.querySelectorAll('[data-nav]')) {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          window.petAPI.cycleCharacter(Number(btn.getAttribute('data-nav')));
+        });
+      }
+      dockMenu.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.petAPI.showContextMenu();
+      });
+
+      // Head-pat gesture
       let lastPatX = null;
       let lastPatDir = 0;
       let patFlips = 0;
       let lastPatTime = 0;
 
       function checkHeadPat(x, y, hit) {
-        if (!hit) return;
+        if (!hit || isPointInDock(x, y)) return;
         const box = pet.getBoundingClientRect();
         const relY = (y - box.top) / Math.max(1, box.height);
         if (relY < 0.02 || relY > 0.42) return;
@@ -219,9 +358,7 @@
       }
 
       // Drag-and-drop custom .json character pack onto the desktop pet
-      window.addEventListener('dragover', (e) => {
-        e.preventDefault();
-      });
+      window.addEventListener('dragover', (e) => e.preventDefault());
       window.addEventListener('drop', async (e) => {
         e.preventDefault();
         const file = e.dataTransfer?.files?.[0];
@@ -230,16 +367,22 @@
           const text = await file.text();
           const res = await window.petAPI.importPackJson(file.name, text);
           if (res?.id) loadedPacks.delete(res.id);
-        } catch (err) {
+        } catch {
           showToast('角色包格式无效', 2200);
         }
       });
 
-      // Drag vs click handling
+      // Drag vs click + Double-click wink + Drag-Shake-to-Dizzy detection!
       let pointerDownPos = null;
       let didDrag = false;
+      let lastDragScreenX = null;
+      let lastDragDir = 0;
+      let dragShakeFlips = 0;
+      let lastTapTime = 0;
+      let singleTapTimer = 0;
 
       window.addEventListener('pointerdown', (e) => {
+        if (isPointInDock(e.clientX, e.clientY)) return;
         if (e.button === 2) {
           window.petAPI.showContextMenu();
           return;
@@ -248,6 +391,9 @@
         if (!isOpaquePixelAt(e.clientX, e.clientY)) return;
         pointerDownPos = { x: e.screenX, y: e.screenY };
         didDrag = false;
+        lastDragScreenX = e.screenX;
+        lastDragDir = 0;
+        dragShakeFlips = 0;
         pet.classList.add('dragging');
         window.petAPI.startDrag();
       });
@@ -257,21 +403,50 @@
         if (Math.hypot(e.screenX - pointerDownPos.x, e.screenY - pointerDownPos.y) > 5) {
           didDrag = true;
         }
+        if (lastDragScreenX != null) {
+          const dx = e.screenX - lastDragScreenX;
+          if (Math.abs(dx) > 36) {
+            const dir = Math.sign(dx);
+            if (lastDragDir && dir !== lastDragDir) dragShakeFlips++;
+            lastDragDir = dir;
+            lastDragScreenX = e.screenX;
+          }
+        }
       });
 
       const endPointer = () => {
         if (!pointerDownPos) return;
         const wasTap = !didDrag;
+        const shookHard = didDrag && dragShakeFlips >= 4;
         pointerDownPos = null;
         didDrag = false;
+        dragShakeFlips = 0;
         pet.classList.remove('dragging');
         window.petAPI.stopDrag();
+
+        if (shookHard) {
+          pet.play?.('dizzy');
+          showToast('呜哇…别晃啦，要转晕过去啦 (>_<)', 2600);
+          return;
+        }
+
         if (wasTap) {
-          const r = REACTIONS[reactionIdx % REACTIONS.length];
-          reactionIdx++;
-          pet.play?.(r.clip);
-          const line = r.lines[Math.floor(Math.random() * r.lines.length)];
-          showToast(line, 2200);
+          const now = performance.now();
+          if (now - lastTapTime < 260) {
+            clearTimeout(singleTapTimer);
+            lastTapTime = 0;
+            pet.play?.('wink');
+            showToast('啾咪~ 😉', 1900);
+          } else {
+            lastTapTime = now;
+            singleTapTimer = setTimeout(() => {
+              const r = REACTIONS[reactionIdx % REACTIONS.length];
+              reactionIdx++;
+              pet.play?.(r.clip);
+              const line = r.lines[Math.floor(Math.random() * r.lines.length)];
+              showToast(line, 2200);
+            }, 220);
+          }
         }
       };
 
@@ -283,7 +458,6 @@
         window.petAPI.showContextMenu();
       });
 
-      // Alt + Mouse Wheel -> quick resize
       window.addEventListener(
         'wheel',
         (e) => {
@@ -294,7 +468,6 @@
         { passive: false },
       );
 
-      // IPC wiring from Electron main process
       let lastHitSent = null;
       window.petAPI.onCursor(({ x, y, inside }) => {
         if (pointerDownPos) return;
@@ -303,13 +476,16 @@
         }
         if (inside && !currentState.lockedClickThrough) {
           const hit = isOpaquePixelAt(x, y);
+          if (hit) setDockVisible(true);
+          else setDockVisible(false);
           if (hit !== lastHitSent) {
             lastHitSent = hit;
             window.petAPI.setHit(hit);
           }
           checkHeadPat(x, y, hit);
-        } else if (lastHitSent !== false) {
-          lastHitSent = false;
+        } else {
+          setDockVisible(false);
+          if (lastHitSent !== false) lastHitSent = false;
         }
       });
 
@@ -317,6 +493,7 @@
         currentState = st;
         pet.style.width = `${st.size}px`;
         stage.classList.toggle('ghost', Boolean(st.lockedClickThrough));
+        if (st.lockedClickThrough) setDockVisible(false);
         if (!st.followCursor) pet.rest?.();
         await ensureCharacterLoaded(st.character);
         pet.resize?.();
@@ -329,6 +506,10 @@
       });
 
       window.petAPI.onPlayAction((clip) => {
+        if (typeof clip === 'string' && clip.startsWith('expr:')) {
+          pet.setAttribute('expression', clip.slice(5));
+          return;
+        }
         pet.play?.(clip);
       });
 

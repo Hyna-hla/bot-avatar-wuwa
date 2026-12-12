@@ -399,7 +399,7 @@ execFileSync(
   { stdio: 'pipe' },
 );
 
-const outApk = path.join(releaseDir, 'WuWa-Mobile-Pet-v1.1.0.apk');
+const outApk = path.join(releaseDir, 'WuWa-Mobile-Pet-v1.2.0.apk');
 const verifyLog = execFileSync(
   javaExe,
   [

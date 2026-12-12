@@ -436,7 +436,7 @@ function buildMenuTemplate() {
 
   return [
     {
-      label: '《鸣潮》2.5D 开源桌宠 · v1.1',
+      label: '《鸣潮》2.5D 开源桌宠 · v1.2',
       enabled: false,
     },
     { type: 'separator' },
@@ -474,14 +474,30 @@ function buildMenuTemplate() {
     {
       label: '互动动作',
       submenu: [
-        { label: '开心雀跃 (^ ^)', click: () => win?.webContents.send('pet:play', 'happy') },
+        { label: '俏皮单眼 (Wink 😉)', click: () => win?.webContents.send('pet:play', 'wink') },
+        { label: '共鸣觉醒 (Starry ✨)', click: () => win?.webContents.send('pet:play', 'starry') },
+        { label: '开心雀跃 (Happy ^ ^)', click: () => win?.webContents.send('pet:play', 'happy') },
         { label: '元气应援 (Cheer ♪)', click: () => win?.webContents.send('pet:play', 'cheer') },
+        { label: '元气问好 (Greet 👋)', click: () => win?.webContents.send('pet:play', 'greet') },
+        { label: '害羞脸红 (Shy //)', click: () => win?.webContents.send('pet:play', 'shy') },
         { label: '歪头疑惑 (Curious ?)', click: () => win?.webContents.send('pet:play', 'curious') },
         { label: '惊喜发现 (Surprised !)', click: () => win?.webContents.send('pet:play', 'surprised') },
+        { label: '晕头转向 (Dizzy >_<)', click: () => win?.webContents.send('pet:play', 'dizzy') },
         { label: '困倦打盹 (Doze zzZ)', click: () => win?.webContents.send('pet:play', 'doze') },
         { label: '乖巧点头 (Nod)', click: () => win?.webContents.send('pet:play', 'nod') },
         { label: '轻轻摇头 (Shake)', click: () => win?.webContents.send('pet:play', 'shake') },
         { label: '傲娇生气 (Angry)', click: () => win?.webContents.send('pet:play', 'angry') },
+      ],
+    },
+    {
+      label: '常驻神态表情',
+      submenu: [
+        { label: '平静自然 (Neutral)', click: () => win?.webContents.send('pet:play', 'expr:neutral') },
+        { label: '笑眼弯弯 (Happy ^ ^)', click: () => win?.webContents.send('pet:play', 'expr:happy') },
+        { label: '俏皮眨眼 (Wink 😉)', click: () => win?.webContents.send('pet:play', 'expr:wink') },
+        { label: '星芒闪耀 (Starry ✨)', click: () => win?.webContents.send('pet:play', 'expr:starry') },
+        { label: '半阖困倦 (Sleepy)', click: () => win?.webContents.send('pet:play', 'expr:sleepy') },
+        { label: '傲娇鼓脸 (Angry)', click: () => win?.webContents.send('pet:play', 'expr:angry') },
       ],
     },
     {
@@ -804,6 +820,15 @@ ipcMain.on('pet:drag-stop', () => {
 
 ipcMain.on('pet:resize-step', (_e, delta) => {
   setPetSize(state.size + (delta > 0 ? 20 : -20));
+});
+
+ipcMain.on('pet:cycle-char', (_e, delta) => {
+  const chars = allCharacters();
+  if (!chars.length) return;
+  const idx = Math.max(0, chars.findIndex((c) => c.id === state.character));
+  const step = delta < 0 ? -1 : 1;
+  const next = chars[(idx + step + chars.length) % chars.length];
+  setCharacter(next.id, true);
 });
 
 ipcMain.on('pet:context-menu', () => {
