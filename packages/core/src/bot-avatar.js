@@ -211,6 +211,7 @@
 
   function reliefAt(rig, u, v) {
     let z = headReliefAt(rig.head, u, v);
+    const smaxK = rig.smoothShade ? 0.14 : 0.05;
     for (const b of rig.bumps || []) {
       const dx = (u - b.x) / (b.rx ?? b.r);
       const dy = (v - b.y) / (b.ry ?? b.r);
@@ -220,7 +221,7 @@
         z += b.depth * q * q; // soft swelling on the surface
       } else {
         // separate lump, smoothly unioned: power 0.5 = round cap, 1 = gentle dome
-        z = smax(z, b.depth * Math.pow(Math.max(0, 1 - d2), b.power ?? 0.5), 0.05);
+        z = smax(z, b.depth * Math.pow(Math.max(0, 1 - d2), b.power ?? 0.5), smaxK);
       }
     }
     return z;
@@ -624,6 +625,7 @@
     uniform vec4 uHeadE;  // head ellipse in model space (cx, cy, rx, ry)
     uniform vec3 uLight;  // fixed light direction (model space)
     uniform float uShade; // strength of the turn shading
+    uniform float uSmoothShade; // 1.0: crease-free C^inf Half-Lambert shading (no terminator line on chibi faces)
     uniform mediump float uBackPass; // drawing the back shell (shared with the FS → same precision)
     uniform vec3 uBackUV;  // back shell texture lookup: center (uv) + inward scale
     uniform float uHang;   // 1 while drawing the front hair (locks hang), else 0
@@ -729,6 +731,18 @@
       if (uUnlit > 0.5) {
         vShade = 1.0;
         vShadeIn = 1.0;
+      } else if (uSmoothShade > 0.5) {
+        // Crease-free C^inf Half-Lambert delta shading: zero dot(n,L)=0 terminator cliff on flat anime mochi faces!
+        vec3 n2 = n2All;
+        vec3 n0 = uBackPass > 0.5 ? normalize(vec3(nrm.xy, 0.001)) : nrm;
+        float h2 = 0.5 + 0.5 * dot(n2, uLight);
+        float h0 = 0.5 + 0.5 * dot(n0, uLight);
+        float d = h2 * h2 - h0 * h0;
+        vShade = 1.0 + uShade * (0.72 * d);
+        vec3 nf = vec3(nrm.xy, -nrm.z);
+        float hf2 = 0.5 + 0.5 * dot(uRot * nf, uLight);
+        float hf0 = 0.5 + 0.5 * dot(nf, uLight);
+        vShadeIn = 1.0 + uShade * (0.72 * (hf2 * hf2 - hf0 * hf0));
       } else {
         // Only the *change* in lighting is applied, so the rest pose is exactly the drawing:
         // the side turning toward the light brightens a touch, the side turning away dims.
@@ -1059,6 +1073,7 @@
         uShellRim: U('uShellRim'),
         uLight: U('uLight'),
         uShade: U('uShade'),
+        uSmoothShade: U('uSmoothShade'),
         uRot: U('uRot'),
         uPivot: U('uPivot'),
         uSX: U('uSX'),
@@ -1117,6 +1132,7 @@
       gl.uniform1f(U('uShellRim'), 0);
       gl.uniform1f(U('uFlatPlane'), 0);
       gl.uniform1f(U('uUnlit'), 0);
+      gl.uniform1f(U('uSmoothShade'), 0);
       gl.uniform1f(U('uAlpha'), 1);
       gl.uniform1f(U('uEyeStyle'), 0);
       gl.uniform4f(U('uEyeExtra'), 0, 0, 0, 0);
@@ -1410,6 +1426,7 @@
       const ll = Math.hypot(...L);
       gl.uniform3f(loc.uLight, L[0] / ll, L[1] / ll, L[2] / ll);
       gl.uniform1f(loc.uShade, rig.shade ?? 0);
+      gl.uniform1f(loc.uSmoothShade, rig.smoothShade ? 1 : 0);
       // Actions: head tilt, hop, squash (volume-keeping: wider when squashed).
       const moving = fx.roll !== 0 || fx.x !== 0 || fx.y !== 0 || fx.sy !== 0;
       const ra = moving ? fx.roll * DEG : 0;
@@ -1566,6 +1583,7 @@
       // Main layer (face, or the whole head without a back layer).
       // Pass 1: depth only, from its solid part. Whatever folds behind the front of the
       // head when it turns is then hidden in pass 2.
+      if (rig.faceShade != null) gl.uniform1f(loc.uShade, rig.faceShade);
       layer(av.tex, 0, eyes);
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
@@ -1580,6 +1598,7 @@
       gl.depthFunc(gl.LEQUAL);
       gl.uniform1f(loc.uCutoff, 0.002);
       gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+      if (rig.faceShade != null) gl.uniform1f(loc.uShade, rig.shade ?? 0);
 
       // Front hair, floating in front of the head so it slides over the forehead / cheeks
       // when the head turns. Always on top.

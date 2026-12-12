@@ -698,6 +698,8 @@
 
     rig.hairSide = [0.26, 0.38];
     rig.supersample = 2;
+    rig.smoothShade = true;
+    rig.faceShade = 0.08;
     if (rig.backShell) {
       rig.backShell.taper = [
         round4(rig.head.y - 0.05 * rig.head.ry),

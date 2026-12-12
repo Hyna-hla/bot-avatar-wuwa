@@ -647,14 +647,18 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     });
     const { lab: lbHR, comps: compsHR } = label(hairRegion0, w, h);
     const mainHR = compsHR.reduce((a, b) => b.area > a.area ? b : a);
-    const hairRegion = mapMask(n, i => lbHR[i] === mainHR.id);
+    const hairRegion = fillHoles(mapMask(n, i => lbHR[i] === mainHR.id), w, h);
     const pureHairDonor = erode(mapMask(n, i => hairRegion[i] && F.a[i] > 0.98 && dE(PF, i, skinLab) > 22), w, h, 2);
     const { near: nearDonor, d2: d2Donor } = edt(pureHairDonor, w, h);
     // Inpaint lavender hair smoothly underneath the lily flower wreath where flowers overlap hair (not outside head)
     const hairCushion = dilate(hairRegion, w, h, 26);
     const headInner = erode(mapMask(n, i => F.a[i] > 0.5), w, h, 14);
 
-    const pureVisSkinL = mapMask(n, i => F.a[i] > 0.98 && faceMask[i] && dE(PF, i, skinLab) < 7 && !eyeGuard[i]);
+    // Exclude tiny (< 1200px) pale enclosed highlight specks inside bangs from pureVisSkinL so center V-bang never gets pinhole gaps!
+    const pureVisSkinL0 = mapMask(n, i => F.a[i] > 0.98 && faceMask[i] && dE(PF, i, skinLab) < 7 && !eyeGuard[i]);
+    const { lab: lbSkL, comps: compsSkL } = label(pureVisSkinL0, w, h);
+    const keepSkL = new Set(compsSkL.filter(c => c.area >= 1200).map(c => c.id));
+    const pureVisSkinL = mapMask(n, i => keepSkL.has(lbSkL[i]));
     const { d2: d2SkinL } = edt(pureVisSkinL, w, h);
 
     // Official Lily hair luster & lavender-to-sakura-rose tip ombré (100% deterministic from immutable F!)
@@ -688,8 +692,8 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       if (faceMask[i]) {
         if (y > 595 && PF.L[i] > 82 && F.r[i] > F.g[i] + 10 && dE(PF, i, skinLab) < 26) return [0, 0, 0, 0];
         if (d2Donor[i] > 18 * 18 || F.a[i] < 0.1) return [0, 0, 0, 0];
-        if (!pureVisSkinL[i] && d2SkinL[i] > 14 && dE(PF, i, skinLab) > 14) {
-          if (flowerMask[i] || veilMask[i]) {
+        if (!pureVisSkinL[i] && d2SkinL[i] > 14 && (dE(PF, i, skinLab) > 14 || hairRegion[i])) {
+          if (flowerMask[i] || veilMask[i] || dE(PF, i, skinLab) <= 14) {
             const j = nearDonor[i];
             const [gr, gg, gb] = gradeLilyHair(F.r[j], F.g[j], F.b[j], x, y);
             return [gr, gg, gb, 1];

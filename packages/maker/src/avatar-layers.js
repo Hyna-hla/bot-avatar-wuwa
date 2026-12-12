@@ -951,9 +951,15 @@
       });
       const { comps } = label(out, w, h);
       const ell = Math.PI * sk.rx * sk.ry;
-      for (const c of comps.filter((c) => c.area > ell * 0.03).sort((p, q) => q.area - p.area).slice(0, 4)) {
-        const r = 1.6 * Math.sqrt(c.area / Math.PI);
-        bumps.push({ x: U(c.cx), y: V(c.cy), r: D(r), depth: D(0.4 * r), mode: 'max' });
+      // Only add rigid 3D skull protrusion lumps for upper hair buns / high ponytails (above ear/cheek level),
+      // and clamp radius so side-hair lumps never spill across the character's smooth porcelain face!
+      for (const c of comps.filter((c) => c.area > ell * 0.03 && c.cy < sk.cy + 0.18 * sk.ry).sort((p, q) => q.area - p.area).slice(0, 4)) {
+        const rawR = 1.45 * Math.sqrt(c.area / Math.PI);
+        const faceClearR = Math.hypot(c.cx - fcx, c.cy - fcy) - 0.52 * fb.w;
+        const r = Math.min(rawR, Math.max(0, faceClearR));
+        if (r > 0.08 * sk.rx) {
+          bumps.push({ x: U(c.cx), y: V(c.cy), r: D(r), depth: D(0.4 * r), mode: 'max' });
+        }
       }
     }
     let fw = fb.w;

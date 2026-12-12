@@ -34,6 +34,8 @@ test('desktop-pet stage-assets bundles @bot-avatar/core, all 7 WuWa packs (with 
     const pack = JSON.parse(fs.readFileSync(packPath, 'utf8'));
     assert.equal(pack.version, 2);
     assert.equal(pack.rig.supersample, 2, `${id} enables 2x supersampling anti-aliasing`);
+    assert.equal(pack.rig.smoothShade, true, `${id} enables crease-free Half-Lambert smoothShade`);
+    assert.ok(pack.rig.faceShade <= 0.12, `${id} uses soft porcelain faceShade without cheek terminator crease`);
     assert.equal(pack.rig.backShell?.minDepth, 0, `${id} tapers lower backShell depth to 0 under chin`);
     assert.ok(pack.rig.backShell?.chinInset >= 0.25, `${id} insets lower backShell behind chin`);
     assert.ok(pack.rig.backShell?.rimFeather > 0, `${id} enables analytical backShell horizon rim feathering`);

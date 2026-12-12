@@ -9,6 +9,8 @@ export type AvatarEyeStyle = 'wuwa' | 'solid';
 /** Extended rig fields for v2 6-layer avatars (backward-compatible with v1 rigs). */
 export interface WuwaRig {
   supersample?: number;
+  smoothShade?: boolean;
+  faceShade?: number;
   backExtraDepth?: number;
   backExtra?: { lag?: number; unlit?: boolean };
   frontExtraDepth?: number;
