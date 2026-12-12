@@ -231,35 +231,45 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       return inEll;
     });
 
-    // Reconstruct Qingxiao's REAL sky-blue hair silhouette directly from F (no wide mushroom oval!),
-    // smoothly closing across the two horn bases and inpainting pure sky-blue hair over ALL horn swirls!
+    // Build Qingxiao's back.png as a 100% smooth, symmetric rounded sky-blue inner skull dome
+    // (tucked cleanly behind the outer flare spikes so spikes NEVER double-ghost, while passing
+    // continuously behind BOTH left & right cloud horn bases so turning ±18° NEVER shows a dark notch under either horn!)
     const isMintCyan0 = (i) => F.a[i] > 0.15 && !rawFaceMask[i] && F.g[i] >= F.b[i] - 15 && F.g[i] > F.r[i] + 13;
-    const hornSwirlZone0 = fillHoles(close(mapMask(n, i => isMintCyan0(i) && ((i / w) | 0) < 405), w, h, 4), w, h);
-    const hornBlock0 = dilate(hornSwirlZone0, w, h, 3);
-    const realBlueHair = mapMask(n, i => F.a[i] > 0.35 && !isMintCyan0(i) && (rawFaceMask[i] || (F.b[i] > F.r[i] + 16)));
-    const closedDome = fillHoles(close(realBlueHair, w, h, 16), w, h);
-    const { lab: lbDome, comps: compsDome } = label(closedDome, w, h);
-    const mainDome = compsDome.reduce((a, b) => b.area > a.area ? b : a);
-    const domeMask = mapMask(n, i => lbDome[i] === mainDome.id);
+    const hornSwirlZone0 = fillHoles(close(mapMask(n, i => isMintCyan0(i) && ((i / w) | 0) < 415), w, h, 5), w, h);
+    const hornBlock0 = dilate(hornSwirlZone0, w, h, 4);
     const pureBlueDonor0 = mapMask(n, i => F.a[i] > 0.98 && !rawFaceMask[i] && !hornBlock0[i] && F.b[i] > F.g[i] + 24 && F.b[i] > F.r[i] + 44);
     const { near: nearBlue0 } = edt(pureBlueDonor0, w, h);
+
+    // Smooth symmetric skull dome: top matches F's crown y ≈ 158, sides reach rx=298 down to y=608
+    // (tucked cleanly inside the outer spiky tuft tips x=115..210 & x=806..885 so spikes NEVER double-ghost,
+    // while passing continuously behind BOTH left & right cloud horn bases and behind her cheeks so backShell
+    // wraps her full 3D cranium smoothly with ZERO notches or peanut-waist constriction!)
+    const domeMask = mapMask(n, i => {
+      const x = i % w, y = (i / w) | 0;
+      if (rawFaceMask[i]) return true;
+      if (y > 612) return false;
+      const dx = (x - 508) / 298;
+      const dy = y < 432 ? (y - 432) / 274 : (y - 432) / 235;
+      return dx * dx + dy * dy <= 1.0;
+    });
     const B0 = { w, h, r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n), a: new Float32Array(n) };
-    const domeSoft = blur(Float32Array.from(domeMask), w, h, 1.5);
+    const domeSoft = blur(Float32Array.from(domeMask), w, h, 2.2);
     for (let i = 0; i < n; i++) {
-      const a = smoothstep(0.3, 0.7, domeSoft[i]);
+      const a = smoothstep(0.28, 0.72, domeSoft[i]);
       if (a <= 0.01) continue;
-      const y = (i / w) | 0;
+      const x = i % w, y = (i / w) | 0;
       if (rawFaceMask[i] && y > 470) {
         B0.r[i] = 71; B0.g[i] = 120; B0.b[i] = 174; B0.a[i] = a;
-      } else if (F.a[i] > 0.85 && !hornBlock0[i] && !rawFaceMask[i]) {
+      } else if (F.a[i] > 0.92 && !hornBlock0[i] && !rawFaceMask[i] && F.b[i] > F.r[i] + 25) {
         B0.r[i] = F.r[i]; B0.g[i] = F.g[i]; B0.b[i] = F.b[i]; B0.a[i] = a;
       } else {
-        const j = nearBlue0[i];
+        const sx = (y < 410 && (x > 545 || x < 285)) ? 395 : x;
+        const j = nearBlue0[y * w + sx];
         B0.r[i] = F.r[j]; B0.g[i] = F.g[j]; B0.b[i] = F.b[j]; B0.a[i] = a;
       }
     }
     const backSil = mapMask(n, i => B0.a[i] > 0.5);
-    const outerInset = erode(backSil, w, h, 20);
+    const outerInset = erode(backSil, w, h, 18);
 
     // Measure exact diamond mark centroid in F (x ∈ [475, 535], y ∈ [435, 520])
     let mx = 0, my = 0, mc = 0;
@@ -289,11 +299,12 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     // Everything above y = 276 (including the entire right horn tip up at y=30..276!) OR over the blue hair crown (B0.a > 0.3 && y < 405) is 100% HORN!
     const isMintCyan = (i) => F.a[i] > 0.15 && !faceMask[i] && F.g[i] >= F.b[i] - 15 && F.g[i] > F.r[i] + 13;
     const inRibbonZone = (i) => {
+      // ONLY mint-cyan outer ribbon pixels can be in the ribbon zone — NEVER sky-blue hair tufts or cheek locks!
+      if (!isMintCyan(i)) return false;
       const x = i % w, y = (i / w) | 0;
       if (y < 274) return false;
-      // Outside the blue hair dome below y = 274 (or below y = 410 anywhere) mint-cyan pixels are the outer ribbon loop, never horns!
-      if (B0.a[i] < 0.25 && (x < 228 || x > 775 || y > 380)) return true;
-      return y > 410 && isMintCyan(i);
+      if (x < 222 || x > 780 || y > 395) return true;
+      return false;
     };
     let hornCore = mapMask(n, i => isMintCyan(i) && !inRibbonZone(i));
     // Include inner decorative teal swirl lines enclosed INSIDE the horns!
@@ -373,16 +384,18 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     };
     const featureGuard = dilate(mapMask(n, i => isBlueEye(i) || isDiamond(i)), w, h, 4);
 
+    // Keep Qingxiao's ENTIRE front hair (crown parting + center bangs + side flare spikes + lower cheek locks)
+    // as ONE SINGLE CONTINUOUS UNBROKEN PIECE in hair.png! Because back.png is now a smooth tucked-in round dome
+    // (without duplicate outer spikes or lower locks) and rig.locks.swing is 0.06, nothing ever splits or double-ghosts!
     const hairRaw0 = mapMask(n, i => {
-      if (F.a[i] < 0.45 || hornRegion[i] || inRibbonZone(i) || featureGuard[i]) return false;
+      if (F.a[i] < 0.35 || hornRegion[i] || inRibbonZone(i) || featureGuard[i]) return false;
       const x = i % w, y = (i / w) | 0;
       if (faceMask[i]) {
-        if (y > 655 && PF.L[i] > 82) return false; // blush
-        // Exclude tiny faint specks right above the forehead diamond mark (x ∈ [485, 526], y ∈ [418, 452])
+        if (y > 655 && PF.L[i] > 82) return false;
         if (x > 484 && x < 527 && y > 416 && y < 452) return false;
         return F.b[i] > F.r[i] + 12 && dE(PF, i, skinLab) > 6;
       }
-      return y >= 290 && F.b[i] > F.r[i] + 18 && !isMintCyan(i);
+      return F.b[i] > F.r[i] + 16 && !isMintCyan(i);
     });
     const { lab: lbHQ, comps: compsHQ } = label(open(hairRaw0, w, h, 1), w, h);
     const keepHQ = new Set(compsHQ.filter(c => c.area >= 300).map(c => c.id));
@@ -390,15 +403,15 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const pureHairDonor = erode(mapMask(n, i => hairRaw[i] && F.a[i] > 0.98 && dE(PF, i, skinLab) > 28), w, h, 2);
     const { near: nearDonor, d2: d2Donor } = edt(pureHairDonor, w, h);
 
-    // Grow upper root smoothly 52px into crown dome with soft vertical feathering (no flat y=290 horizontal cut!)
+    // Also fill smooth sky-blue hair under BOTH horn bases inside hair.png so horn bases never show a seam!
     const rootGrow = mapMask(n, i => {
       if (hairRaw[i]) return true;
-      const y = (i / w) | 0;
-      if (faceMask[i] || featureGuard[i] || d2Donor[i] > 52 * 52 || y < 175) return false;
-      return B0.a[i] > 0.5;
+      if (faceMask[i] || featureGuard[i]) return false;
+      return hornRegion[i] && B0.a[i] > 0.65 && d2Donor[i] <= 42 * 42;
     });
-    const rootFeather = blur(Float32Array.from(rootGrow, (g, i) => (g || faceMask[i] || B0.a[i] < 0.25 ? 1 : 0)), w, h, 5.5);
+    const rootFeather = new Float32Array(n).fill(1);
 
+    const { d2: d2HairRawQ } = edt(hairRaw, w, h);
     const pureVisSkinQ = mapMask(n, i => F.a[i] > 0.98 && faceMask[i] && dE(PF, i, skinLab) < 7 && !featureGuard[i]);
     const { d2: d2SkinQ } = edt(pureVisSkinQ, w, h);
 
@@ -407,7 +420,7 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       const y = (i / w) | 0;
       if (faceMask[i]) {
         if (y > 655 && PF.L[i] > 82) return [0, 0, 0, 0];
-        if (d2Donor[i] > 18 * 18 || F.a[i] < 0.1) return [0, 0, 0, 0];
+        if (d2HairRawQ[i] > 3 * 3 || d2Donor[i] > 18 * 18 || F.a[i] < 0.1) return [0, 0, 0, 0];
         // Deep inside solid hair (> 3.5px away from visible skin): keep 100% opaque original hair RGB + cel shading!
         if (!pureVisSkinQ[i] && d2SkinQ[i] > 14 && dE(PF, i, skinLab) > 14) {
           if (hornRegion[i] || inRibbonZone(i)) {
@@ -423,7 +436,7 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
         const len2 = dr * dr + dg * dg + db * db;
         if (len2 < 100) return [0, 0, 0, 0];
         const a = clamp01(((F.r[i] - skin[0]) * dr + (F.g[i] - skin[1]) * dg + (F.b[i] - skin[2]) * db) / len2);
-        if (a < 0.03) return [0, 0, 0, 0];
+        if (a < 0.08) return [0, 0, 0, 0];
         return [cr, cg, cb, a * F.a[i]];
       }
       // Outside face: hanging cheek locks + upper root blend (inpainting clean blue hair under horn bases!)
@@ -435,15 +448,16 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       return [F.r[i], F.g[i], F.b[i], F.a[i] * clamp01(rootFeather[i] * 2 - 0.5)];
     });
 
-    // 5. Clean back.png: taper lower hanging cheek-lock duplicates below y = 620 outside face cavity so swinging locks don't leave ghost tips!
-    const cavNear = dilate(rawFaceMask, w, h, 10);
+    // 5. Clean back.png: keep the smooth upper dome down to y = 595 (covering temples & cheeks behind tufts),
+    // and remove lower hanging shoulder-lock pixels below y = 595 outside face cavity so locks never double-ghost!
+    const cavNear = dilate(rawFaceMask, w, h, 6);
     const backMask = mapMask(n, i => {
       if (B0.a[i] <= 0.05) return false;
       const y = (i / w) | 0;
-      if (!cavNear[i] && y > 625) return false;
+      if (!cavNear[i] && y > 595) return false;
       return true;
     });
-    const backSoft = blur(Float32Array.from(backMask), w, h, 1.5);
+    const backSoft = blur(Float32Array.from(backMask), w, h, 2.2);
     const backUrl = OPT.toPng(w, h, i => {
       const a = B0.a[i] * smoothstep(0.25, 0.75, backSoft[i]);
       if (a <= 0.01) return [0, 0, 0, 0];
@@ -576,7 +590,7 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
         const len2 = dr * dr + dg * dg + db * db;
         if (len2 < 80) return [0, 0, 0, 0];
         const a = clamp01(((F.r[i] - skin[0]) * dr + (F.g[i] - skin[1]) * dg + (F.b[i] - skin[2]) * db) / len2);
-        if (a < 0.03) return [0, 0, 0, 0];
+        if (a < 0.08) return [0, 0, 0, 0];
         return [cr, cg, cb, a * F.a[i]];
       }
       if (hairRegion[i]) return [F.r[i], F.g[i], F.b[i], F.a[i]];
@@ -809,30 +823,27 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
   console.log('[4/7] Shorekeeper rebuilt cleanly');
 
   // =========================================================================
-  // 5. AEMEATH (爱弥斯) — Spotless face + soft ponytail-crease bangs taper (no vertical cut!) + complete holographic halo ring
+  // 5. AEMEATH (爱弥斯) — 100% deterministic from immutable flat.png:
+  //    Official 2-tone Sakura-Milk -> Sunset Peach-Apricot Bangs -> Vibrant Strawberry-Coral Ponytail palette
+  //    + visible glowing cyan-white ponytail feather wing + wing hairclip + complete holographic halo
   // =========================================================================
   const aeOut = await evaluate(`(async () => {
     const L = window.AvatarMaker._lib;
-    const { edt, mapMask, dilate, erode, blur, canvas, clamp01, smoothstep } = L;
+    const { edt, mapMask, dilate, erode, open, close, blur, label, fillHoles, canvas, clamp01, smoothstep } = L;
     const OPT = window.__OPT;
 
     const F = await OPT.load('/tools/wuwa-pipeline/work/aemeath/flat.png');
-    const B0 = OPT.cleanIslands(await OPT.load('/tools/wuwa-pipeline/work/aemeath/back.png'), 200);
-    const FC0 = await OPT.load('/tools/wuwa-pipeline/work/aemeath/face.png');
-    const H0 = OPT.cleanIslands(await OPT.load('/tools/wuwa-pipeline/work/aemeath/hair.png'), 160);
-    const BE0 = OPT.cleanIslands(await OPT.load('/tools/wuwa-pipeline/work/aemeath/backExtra.png'), 140);
-    const FE0 = OPT.cleanIslands(await OPT.load('/tools/wuwa-pipeline/work/aemeath/frontExtra.png'), 100);
     const { w, h } = F, n = w * h;
-
-    // Derive Aemeath's clean symmetrical mochi face directly from immutable flat.png (never reading stale face.png!)
     const PF = L.labPlanes(F);
+
+    // 1. Derive Aemeath's clean symmetrical mochi face directly from immutable flat.png
     const aeSkinDom = L.dominantColor(F, i => {
       const x = i % w, y = (i / w) | 0;
       return F.a[i] > 0.99 && x > 420 && x < 570 && y > 680 && y < 780 && PF.L[i] > 88;
     });
     const aeSkin = aeSkinDom.color.map(Math.round);
     const aeSkinLab = L.lab(...aeSkin);
-    const aeVisFace = L.fillHoles(L.close(mapMask(n, i => {
+    const aeVisFace = fillHoles(close(mapMask(n, i => {
       if (F.a[i] < 0.85) return false;
       const x = i % w, y = (i / w) | 0;
       if (x < 295 || x > 700 || y < 440 || y > 798) return false;
@@ -844,76 +855,276 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const aeFb = L.bbox(aeVisFace, w, h);
     const aeFcx = (aeFb.x0 + aeFb.x1) / 2;
     const aeChinY = aeFb.y1;
-    const aeFrx = 192, aeFry = 164, aeFcy = aeChinY - aeFry;
+    const aeFrx = 194, aeFry = 186, aeFcy = aeChinY - aeFry;
     const aeRawFace = mapMask(n, i => {
       const x = i % w, y = (i / w) | 0;
       const inEll = ((x - aeFcx) / aeFrx) ** 2 + ((y - aeFcy) / aeFry) ** 2 <= 1;
-      if (y > aeFcy + 0.15 * aeFry) return aeVisFace[i] || (inEll && y <= aeChinY - 2 && F.a[i] > 0.7);
+      if (y > aeFcy + 0.18 * aeFry) return aeVisFace[i] || (inEll && y <= aeChinY - 2 && F.a[i] > 0.7);
       return inEll;
     });
-    const outerInset = erode(mapMask(n, i => B0.a[i] > 0.5), w, h, 20);
-    const faceRes = OPT.buildSpotlessFace(F, aeRawFace, {
-      skin: aeSkin,
-      fcx: aeFcx,
-      outerInset,
-      blushColor: [250, 198, 200],
-    });
-    const { cleanMask: faceMask, skin } = faceRes;
 
-    // Smoothly feather the upper-right edge of hair.png (x ∈ [725, 776], y < 480) into back.png's pink hair so there is ZERO vertical cut step!
-    const purePinkH = erode(mapMask(n, i => H0.a[i] > 0.95 && H0.r[i] > H0.b[i] + 18), w, h, 1);
-    const { near: nearH } = edt(purePinkH, w, h);
-    const clipCushion = dilate(mapMask(n, i => FE0.a[i] > 0.3), w, h, 10);
+    // 2. Cleanly separate Aemeath's 3 signature accessories directly from immutable flat.png:
+    //    (a) Small white-cyan-gold wing hairclip on right bangs (x ∈ [650, 760], y ∈ [310, 468]) -> frontExtra
+    //    (b) Large glowing cyan-white feather wing wrapping her ponytail (x ∈ [762, 886], y ∈ [132, 566]) -> frontExtra
+    //        (Because uSide=[0.26,0.38] drops x > 762 smoothly to backDepth, it sits directly on her ponytail in 3D without floating AND is never buried behind back.png!)
+    //    (c) Glowing cyan holographic halo ring + 4-point star behind her head/ponytail -> backExtra
+    const isPinkStroke = (i) => F.a[i] > 0.2 && (F.r[i] - F.g[i] > 24) && (F.r[i] - F.b[i] > 10);
 
-    const hairUrl = OPT.toPng(w, h, i => {
+    const smallClipRaw = mapMask(n, i => {
       const x = i % w, y = (i / w) | 0;
-      const rightTaper = y < 520 ? (1 - smoothstep(725, 774, x)) : (1 - smoothstep(750, 785, x));
-      if (clipCushion[i] && B0.a[i] > 0.5) {
-        const j = nearH[i];
-        return [H0.r[j], H0.g[j], H0.b[j], rightTaper];
-      }
-      if (H0.a[i] <= 0.01 || rightTaper <= 0.01) return [0, 0, 0, 0];
-      if (faceMask[i] && H0.a[i] < 0.88) {
-        const j = nearH[i];
-        return [H0.r[j], H0.g[j], H0.b[j], H0.a[i] * rightTaper];
-      }
-      return [H0.r[i], H0.g[i], H0.b[i], H0.a[i] * rightTaper];
+      if (F.a[i] < 0.45 || x < 652 || x > 760 || y < 312 || y > 468) return false;
+      return !isPinkStroke(i);
     });
+    const { lab: lbSC, comps: compsSC } = label(close(smallClipRaw, w, h, 2), w, h);
+    const keepSC = new Set(compsSC.filter(c => c.area > 200).map(c => c.id));
+    const smallClipMask = dilate(fillHoles(mapMask(n, i => keepSC.has(lbSC[i])), w, h), w, h, 1);
 
-    // Complete a soft glowing cyan holographic inner arc behind Aemeath's ponytail on backExtra.png so turning left never reveals a broken ring end!
+    // Large ponytail feather wing (exclude the outer-right halo ring arc x > 882 & upper-left star x < 766)
+    const bigWingCore = mapMask(n, i => {
+      const x = i % w, y = (i / w) | 0;
+      if (F.a[i] < 0.45 || x < 766 || x > 882 || y < 134 || y > 565) return false;
+      // Exclude the small outer-right halo arc segment around x > 856, y ∈ [200, 315] where pink/white feather ends
+      if (x > 862 && y > 190 && y < 310 && F.b[i] > F.r[i] + 35) return false;
+      return !isPinkStroke(i);
+    });
+    const { lab: lbBW, comps: compsBW } = label(close(bigWingCore, w, h, 2), w, h);
+    const mainBW = compsBW.length ? compsBW.reduce((a, b) => b.area > a.area ? b : a) : null;
+    const bigWingMask = mainBW ? dilate(fillHoles(mapMask(n, i => lbBW[i] === mainBW.id), w, h), w, h, 1) : new Uint8Array(n);
+
+    const feMask = mapMask(n, i => smallClipMask[i] || bigWingMask[i]);
+    const frontExtraUrl = OPT.toPng(w, h, i => feMask[i] ? [F.r[i], F.g[i], F.b[i], F.a[i]] : [0, 0, 0, 0]);
+
+    // Holographic halo ring + top 4-point star & circuit segments in backExtra.png
+    const haloTopMask = mapMask(n, i => {
+      if (F.a[i] < 0.12 || feMask[i] || aeRawFace[i] || isPinkStroke(i)) return false;
+      const x = i % w, y = (i / w) | 0;
+      return (y < 265 && x > 480 && x < 810) || (x > 855 && y > 180 && y < 440);
+    });
     const beCv = canvas(w, h);
     const beCx = beCv.getContext('2d');
     beCx.save();
-    beCx.strokeStyle = 'rgba(145, 240, 255, 0.82)';
+    // Draw smooth complete glowing holographic ring behind crown & ponytail matching F's exact ring geometry
+    beCx.strokeStyle = 'rgba(132, 238, 255, 0.88)';
     beCx.lineWidth = 14;
     beCx.beginPath();
-    beCx.ellipse(690, 340, 200, 195, -0.25, 0, Math.PI * 2);
+    beCx.ellipse(696, 336, 198, 192, -0.2, 0, Math.PI * 2);
     beCx.stroke();
-    beCx.strokeStyle = 'rgba(235, 252, 255, 0.9)';
+    beCx.strokeStyle = 'rgba(238, 253, 255, 0.94)';
     beCx.lineWidth = 5;
     beCx.beginPath();
-    beCx.ellipse(690, 340, 200, 195, -0.25, 0, Math.PI * 2);
+    beCx.ellipse(696, 336, 198, 192, -0.2, 0, Math.PI * 2);
     beCx.stroke();
     beCx.restore();
     const beData = beCx.getImageData(0, 0, w, h);
     for (let i = 0; i < n; i++) {
-      if (BE0.a[i] > 0.05) {
-        const aTop = BE0.a[i], aBot = beData.data[i * 4 + 3] / 255;
+      if (haloTopMask[i]) {
+        const aTop = F.a[i], aBot = beData.data[i * 4 + 3] / 255;
         const aOut = aTop + aBot * (1 - aTop);
-        beData.data[i * 4] = Math.round((BE0.r[i] * aTop + beData.data[i * 4] * aBot * (1 - aTop)) / aOut);
-        beData.data[i * 4 + 1] = Math.round((BE0.g[i] * aTop + beData.data[i * 4 + 1] * aBot * (1 - aTop)) / aOut);
-        beData.data[i * 4 + 2] = Math.round((BE0.b[i] * aTop + beData.data[i * 4 + 2] * aBot * (1 - aTop)) / aOut);
-        beData.data[i * 4 + 3] = Math.round(aOut * 255);
+        if (aOut > 0.001) {
+          beData.data[i * 4] = Math.round((F.r[i] * aTop + beData.data[i * 4] * aBot * (1 - aTop)) / aOut);
+          beData.data[i * 4 + 1] = Math.round((F.g[i] * aTop + beData.data[i * 4 + 1] * aBot * (1 - aTop)) / aOut);
+          beData.data[i * 4 + 2] = Math.round((F.b[i] * aTop + beData.data[i * 4 + 2] * aBot * (1 - aTop)) / aOut);
+          beData.data[i * 4 + 3] = Math.round(aOut * 255);
+        }
       }
     }
     beCx.putImageData(beData, 0, 0);
+    const backExtraUrl = beCv.toDataURL('image/png');
+
+    // 3. Build clean full hair/head silhouette for back.png directly from F (filling smoothly under smallClip & ponytail wing!)
+    const rawPinkMask = mapMask(n, i => F.a[i] > 0.35 && !haloTopMask[i] && (aeRawFace[i] || isPinkStroke(i) || smallClipMask[i]));
+    // Close smoothly across ponytail-under-wing (up to x <= 845) while excluding the two hanging front spiral locks below y = 695!
+    const backClosed = fillHoles(close(rawPinkMask, w, h, 14), w, h);
+    const { lab: lbBk, comps: compsBk } = label(backClosed, w, h);
+    const mainBk = compsBk.reduce((a, b) => b.area > a.area ? b : a);
+    const backSil0 = mapMask(n, i => {
+      if (lbBk[i] !== mainBk.id) return false;
+      const x = i % w, y = (i / w) | 0;
+      // Never include the chin outline arc below faceMask's chin (prevents pink rim under chin!)
+      if (!aeRawFace[i] && y > aeChinY - 16 && x > 348 && x < 646) return false;
+      // Remove ONLY the two hanging front spiral cheek locks & lower jaw corners outside faceMask (left x < 420, y > 678; right x ∈ [585, 764], y > 698)
+      // while keeping the full lush ponytail on the right (x > 764) and full head/cheek backing above y = 678!
+      if (!aeRawFace[i] && y > 678 && x < 420) return false;
+      if (!aeRawFace[i] && y > 698 && x >= 585 && x <= 764) return false;
+      return true;
+    });
+    const outerInset = erode(backSil0, w, h, 18);
+    const faceRes = OPT.buildSpotlessFace(F, aeRawFace, {
+      skin: aeSkin,
+      fcx: aeFcx,
+      outerInset,
+      foreheadAspect: 0.96,
+      blushColor: [250, 196, 198],
+    });
+    const { cleanMask: faceMask, skin, skinLab } = faceRes;
+
+    // 4. Official Aemeath 4-Band + 3-Zone Spatial Hair Color Grading (calibrated directly to refs/aemeath/icon.png!):
+    //    - Crown & upper bangs: luminous silky sakura-milk pink (#FEDAE4 -> #FEE6EE) + snowy highlights (#FFF5F8)
+    //    - Forehead bang tips across both eyes (y=445..612): signature warm sunset peach-apricot ombré (#FCA694 -> #FDD0B2) + coral-vermilion tip outlines (#E36870)
+    //    - Side locks & especially her high ponytail (x > 590 on back): vibrant strawberry-rose coral (#F38DA3 -> #EC7189) + warm carmine cel lines (#C94E69)
+    const gradeOfficialAemeath = (r, g, b, x, y, isFront) => {
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      // Spatial weights:
+      // 1) Crown glow weight (1.0 at upper-left/center crown (465, 330), easing smoothly outward/downward)
+      const crownDist = Math.hypot((x - 465) / 235, (y - 330) / 175);
+      const wCrown = 1 - smoothstep(0.35, 1.15, crownDist);
+      // 2) Ponytail & lower-hair rich strawberry-coral weight (#EC7189 in official icon!)
+      const wPonytail = isFront
+        ? smoothstep(560, 820, y) * 0.42
+        : Math.max(smoothstep(585, 760, x) * smoothstep(230, 560, y), smoothstep(520, 780, y) * 0.72);
+      // 3) Signature sunset coral-apricot ombré across Aemeath's entire forehead fringe tips & curl ends!
+      const fringeX = 1 - smoothstep(130, 205, Math.abs(x - 492));
+      const fringeY = smoothstep(435, 545, y) * (1 - smoothstep(598, 635, y));
+      const curlTipY = smoothstep(765, 895, y) * 0.55;
+      const wApricot = isFront ? Math.max(fringeX * fringeY * 0.88, curlTipY) : (smoothstep(785, 900, y) * 0.42);
+
+      let nr, ng, nb;
+      if (lum <= 0.61) {
+        // Band 1: Crisp cel-outline strokes -> vivid warm carmine-rose (#C64B66 .. #DE6D85)
+        const t = clamp01((lum - 0.40) / 0.21);
+        nr = 198 + 24 * t;
+        ng = 75 + 34 * t;
+        nb = 102 + 31 * t;
+        // Warm coral-vermilion tint on bang tip outlines (#E2666C)
+        if (wApricot > 0.05) {
+          const k = wApricot * 0.75;
+          nr = nr * (1 - k) + 228 * k;
+          ng = ng * (1 - k) + 104 * k;
+          nb = nb * (1 - k) + 108 * k;
+        }
+        return [nr, ng, nb];
+      }
+      if (lum <= 0.735) {
+        // Band 2: Cel-shadow bands -> rich warm strawberry-coral (#E97891 .. #F396AB)
+        const t = clamp01((lum - 0.61) / 0.125);
+        nr = 233 + 11 * t;
+        ng = 118 + 32 * t;
+        nb = 144 + 27 * t;
+        // Deeper coral shadow on ponytail (#DF617C)
+        if (wPonytail > 0.05) {
+          const k = wPonytail * 0.55;
+          nr = nr * (1 - k) + 224 * k;
+          ng = ng * (1 - k) + 96 * k;
+          nb = nb * (1 - k) + 123 * k;
+        }
+        if (wApricot > 0.05) {
+          const k = wApricot * 0.72;
+          nr = nr * (1 - k) + 244 * k;
+          ng = ng * (1 - k) + 144 * k;
+          nb = nb * (1 - k) + 132 * k;
+        }
+        return [nr, ng, nb];
+      }
+      if (lum <= 0.855) {
+        // Band 3: Main hair body midtone!
+        const t = clamp01((lum - 0.735) / 0.12);
+        // Base midtone: warm sakura-strawberry (#FAACBE .. #FCC2D0)
+        nr = 250 + 3 * t;
+        ng = 172 + 22 * t;
+        nb = 189 + 20 * t;
+        // Blend toward luminous milk-sakura (#FEDCE6) on upper crown!
+        if (wCrown > 0.01) {
+          nr = nr * (1 - wCrown * 0.82) + 254 * (wCrown * 0.82);
+          ng = ng * (1 - wCrown * 0.82) + (216 + 14 * t) * (wCrown * 0.82);
+          nb = nb * (1 - wCrown * 0.82) + (227 + 11 * t) * (wCrown * 0.82);
+        }
+        // Blend toward vibrant official strawberry-rose coral (#EC7189 .. #F3879D) on ponytail & lower hair!
+        if (wPonytail > 0.01) {
+          const k = wPonytail * 0.82;
+          nr = nr * (1 - k) + (236 + 8 * t) * k;
+          ng = ng * (1 - k) + (115 + 22 * t) * k;
+          nb = nb * (1 - k) + (139 + 20 * t) * k;
+        }
+        // Blend toward signature warm sunset peach-apricot (#FCA995 .. #FDD1B4) on forehead bang tips!
+        if (wApricot > 0.01) {
+          nr = nr * (1 - wApricot) + (252 + 2 * t) * wApricot;
+          ng = ng * (1 - wApricot) + (168 + 38 * t) * wApricot;
+          nb = nb * (1 - wApricot) + (148 + 32 * t) * wApricot;
+        }
+        return [nr, ng, nb];
+      }
+      // Band 4: Glossy specular highlight ribbons -> snowy sakura-white (#FFF2F6 .. #FFF9FB)
+      const t = clamp01((lum - 0.855) / 0.11);
+      return [255, 241 + 10 * t, 246 + 7 * t];
+    };
+
+    // Pure pink hair donor in F (INCLUDING solid forehead bangs over faceMask where dE > 26!)
+    // for inpainting underneath wing accessories & subpixel unmixing along the 3.5px skin border!
+    const isAmberEye = (i) => faceMask[i] && F.r[i] > 175 && F.g[i] > 105 && F.b[i] < 100 && ((i / w) | 0) > 535;
+    const eyeGuard = dilate(mapMask(n, isAmberEye), w, h, 5);
+    const isBlushPx = (i) => faceMask[i] && ((i / w) | 0) > 635 && PF.L[i] > 82 && F.r[i] > F.g[i] + 10 && L.dE(PF, i, skinLab) < 26;
+    const isChinLine = (i) => ((i / w) | 0) > aeChinY - 18 && (i % w) > 348 && (i % w) < 646 && PF.L[i] < 65;
+
+    const hairRawA = mapMask(n, i => {
+      if (F.a[i] < 0.35 || eyeGuard[i] || feMask[i] || haloTopMask[i] || isBlushPx(i) || isChinLine(i)) return false;
+      if (faceMask[i]) return isPinkStroke(i) && L.dE(PF, i, skinLab) > 8;
+      return isPinkStroke(i);
+    });
+    const purePinkDonor = erode(mapMask(n, i => hairRawA[i] && F.a[i] > 0.98 && L.dE(PF, i, skinLab) > 26), w, h, 2);
+    const { near: nearPink, d2: d2Pink } = edt(purePinkDonor, w, h);
+
+    // Build front hair (hair.png) directly from F: ahoge + front crown + FULL forehead bangs + left & right front spiral locks,
+    // tapering smoothly at the ponytail crease (x ≈ 725..775) so the high ponytail lives cleanly in back.png!
+    const pureVisSkinA = mapMask(n, i => F.a[i] > 0.98 && faceMask[i] && L.dE(PF, i, skinLab) < 7 && !eyeGuard[i]);
+    const { d2: d2SkinA } = edt(pureVisSkinA, w, h);
+
+    const hairUrl = OPT.toPng(w, h, i => {
+      if (eyeGuard[i] || haloTopMask[i] || isChinLine(i)) return [0, 0, 0, 0];
+      const x = i % w, y = (i / w) | 0;
+      // Exclude high ponytail crest (x > 610, y < 238) and right ponytail body (smooth taper x = 728..775)
+      if (x > 605 && y < 238) return [0, 0, 0, 0];
+      const rightTaper = y < 525 ? (1 - smoothstep(722, 770, x)) : (1 - smoothstep(742, 774, x));
+      if (rightTaper <= 0.01) return [0, 0, 0, 0];
+
+      if (faceMask[i]) {
+        if (isBlushPx(i)) return [0, 0, 0, 0];
+        if (d2Pink[i] > 18 * 18 || F.a[i] < 0.1) return [0, 0, 0, 0];
+        if (!pureVisSkinA[i] && d2SkinA[i] > 14 && L.dE(PF, i, skinLab) > 14) {
+          const src = feMask[i] ? nearPink[i] : i;
+          const [gr, gg, gb] = gradeOfficialAemeath(F.r[src], F.g[src], F.b[src], x, y, true);
+          return [gr, gg, gb, F.a[i] * rightTaper];
+        }
+        const j = nearPink[i];
+        const cr = F.r[j], cg = F.g[j], cb = F.b[j];
+        const dr = cr - skin[0], dg = cg - skin[1], db = cb - skin[2];
+        const len2 = dr * dr + dg * dg + db * db;
+        if (len2 < 100) return [0, 0, 0, 0];
+        const a = clamp01(((F.r[i] - skin[0]) * dr + (F.g[i] - skin[1]) * dg + (F.b[i] - skin[2]) * db) / len2);
+        if (a < 0.08) return [0, 0, 0, 0];
+        const [gr, gg, gb] = gradeOfficialAemeath(cr, cg, cb, x, y, true);
+        return [gr, gg, gb, a * F.a[i] * rightTaper];
+      }
+
+      // Outside faceMask: inpaint clean pink cushion under smallClipMask, otherwise take pink hair directly from F!
+      if (smallClipMask[i] && backSil0[i]) {
+        const j = nearPink[i];
+        const [gr, gg, gb] = gradeOfficialAemeath(F.r[j], F.g[j], F.b[j], x, y, true);
+        return [gr, gg, gb, rightTaper];
+      }
+      if (F.a[i] < 0.1 || feMask[i] || !isPinkStroke(i)) return [0, 0, 0, 0];
+      const [gr, gg, gb] = gradeOfficialAemeath(F.r[i], F.g[i], F.b[i], x, y, true);
+      return [gr, gg, gb, F.a[i] * rightTaper];
+    });
+
+    // Build back.png directly from F + backSil0 (inpainting rich strawberry-coral ponytail under the feather wing!)
+    const backSoft = blur(Float32Array.from(backSil0), w, h, 1.8);
+    const gradedBackUrl = OPT.toPng(w, h, i => {
+      const a = smoothstep(0.25, 0.75, backSoft[i]);
+      if (a <= 0.01) return [0, 0, 0, 0];
+      const x = i % w, y = (i / w) | 0;
+      if (faceMask[i] && y > 475) return [214, 118, 142, a];
+      const useF = F.a[i] > 0.9 && !faceMask[i] && !feMask[i] && !haloTopMask[i] && isPinkStroke(i);
+      const src = useF ? i : nearPink[i];
+      const [gr, gg, gb] = gradeOfficialAemeath(F.r[src], F.g[src], F.b[src], x, y, false);
+      return [gr, gg, gb, useF ? Math.min(a, F.a[i]) : a];
+    });
 
     window.__aeOut = {
       faceUrl: faceRes.url,
       hairUrl,
-      backUrl: OPT.toPng(w, h, i => [B0.r[i], B0.g[i], B0.b[i], B0.a[i]]),
-      backExtraUrl: beCv.toDataURL('image/png'),
-      frontExtraUrl: OPT.toPng(w, h, i => [FE0.r[i], FE0.g[i], FE0.b[i], FE0.a[i]]),
+      backUrl: gradedBackUrl,
+      backExtraUrl,
+      frontExtraUrl,
     };
     return true;
   })()`);

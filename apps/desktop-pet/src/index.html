@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>WuWa Desktop Pet</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.22s ease;
+    }
+    #stage.ghost {
+      opacity: 0.86;
+    }
+    bot-avatar#pet {
+      display: block;
+      width: 220px;
+      cursor: grab;
+      filter: drop-shadow(0 8px 18px rgba(8, 12, 24, 0.26));
+      transition: filter 0.18s ease;
+    }
+    bot-avatar#pet.hovering {
+      filter: drop-shadow(0 10px 22px rgba(98, 210, 255, 0.34));
+    }
+    bot-avatar#pet.dragging {
+      cursor: grabbing;
+    }
+    #bubble {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%) translateY(6px) scale(0.95);
+      max-width: 88%;
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: rgba(16, 20, 32, 0.84);
+      border: 1px solid rgba(140, 226, 255, 0.38);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+      color: #f4f8ff;
+      font-size: 12.5px;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 10;
+    }
+    #bubble.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="bubble"></div>
+    <bot-avatar id="pet" blink="auto"></bot-avatar>
+  </div>
+
+  <script src="../vendor/bot-avatar.js"></script>
+  <script>
+    (() => {
+      const pet = document.getElementById('pet');
+      const stage = document.getElementById('stage');
+      const bubble = document.getElementById('bubble');
+      const loadedPacks = new Set();
+
+      // Disable built-in DOM pointerleave -> rest() fighting with OS global cursor hook
+      pet.unbindTracking?.();
+
+      let currentState = {
+        character: 'aemeath',
+        size: 220,
+        followCursor: true,
+        lockedClickThrough: false,
+      };
+
+      const REACTIONS = [
+        { clip: 'happy', lines: ['哼哼~ ♪', '今天也很开心！', '收到你的信号啦~'] },
+        { clip: 'nod', lines: ['嗯嗯，我在听。', '明白啦。', '没问题！'] },
+        { clip: 'blink2', lines: ['盯——', '要休息一下吗？', '一直陪着你哦。'] },
+        { clip: 'shake', lines: ['唔，不是这样哦~', '摇摇头~'] },
+        { clip: 'angry', lines: ['别戳太多下啦！', '哼！(鼓脸)'] },
+      ];
+      let reactionIdx = 0;
+      let toastTimer = 0;
+
+      function showToast(text, duration = 2600) {
+        if (!text) return;
+        bubble.textContent = text;
+        bubble.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => bubble.classList.remove('visible'), duration);
+      }
+
+      async function ensureCharacterLoaded(id) {
+        if (!loadedPacks.has(id)) {
+          const pack = await window.petAPI.loadPack(id);
+          window.BotAvatar.define(id, pack);
+          loadedPacks.add(id);
+        }
+        if (pet.getAttribute('rig') !== id) {
+          pet.setAttribute('rig', id);
+        }
+      }
+
+      // Exact O(1) pixel-level alpha hit-test on <bot-avatar>'s internal 2D display canvas
+      function isOpaquePixelAt(clientX, clientY) {
+        const cv = pet.canvas;
+        const ctx = pet.ctx;
+        if (!cv || !ctx || !cv.width || !cv.height) return false;
+        const rect = cv.getBoundingClientRect();
+        if (
+          clientX < rect.left ||
+          clientX >= rect.right ||
+          clientY < rect.top ||
+          clientY >= rect.bottom
+        ) {
+          return false;
+        }
+        const px = Math.floor(((clientX - rect.left) / rect.width) * cv.width);
+        const py = Math.floor(((clientY - rect.top) / rect.height) * cv.height);
+        if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return false;
+        try {
+          const alpha = ctx.getImageData(px, py, 1, 1).data[3];
+          return alpha >= 22;
+        } catch {
+          return false;
+        }
+      }
+
+      // Head-pat gesture: rubbing back and forth over the upper crown 3 times triggers happy (^ ^)
+      let lastPatX = null;
+      let lastPatDir = 0;
+      let patFlips = 0;
+      let lastPatTime = 0;
+
+      function checkHeadPat(x, y, hit) {
+        if (!hit) return;
+        const box = pet.getBoundingClientRect();
+        const relY = (y - box.top) / Math.max(1, box.height);
+        if (relY < 0.02 || relY > 0.42) return;
+        const now = performance.now();
+        if (now - lastPatTime > 700) {
+          patFlips = 0;
+          lastPatX = x;
+          lastPatDir = 0;
+        }
+        lastPatTime = now;
+        if (lastPatX != null) {
+          const dx = x - lastPatX;
+          if (Math.abs(dx) > 14) {
+            const dir = Math.sign(dx);
+            if (lastPatDir && dir !== lastPatDir) {
+              patFlips++;
+              if (patFlips >= 3) {
+                patFlips = 0;
+                pet.play?.('happy');
+                showToast('摸头成功~ (^ ^)', 2000);
+              }
+            }
+            lastPatDir = dir;
+            lastPatX = x;
+          }
+        } else {
+          lastPatX = x;
+        }
+      }
+
+      // Drag vs click handling
+      let pointerDownPos = null;
+      let didDrag = false;
+
+      window.addEventListener('pointerdown', (e) => {
+        if (e.button === 2) {
+          window.petAPI.showContextMenu();
+          return;
+        }
+        if (e.button !== 0) return;
+        if (!isOpaquePixelAt(e.clientX, e.clientY)) return;
+        pointerDownPos = { x: e.screenX, y: e.screenY };
+        didDrag = false;
+        pet.classList.add('dragging');
+        window.petAPI.startDrag();
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!pointerDownPos) return;
+        if (Math.hypot(e.screenX - pointerDownPos.x, e.screenY - pointerDownPos.y) > 5) {
+          didDrag = true;
+        }
+      });
+
+      const endPointer = () => {
+        if (!pointerDownPos) return;
+        const wasTap = !didDrag;
+        pointerDownPos = null;
+        didDrag = false;
+        pet.classList.remove('dragging');
+        window.petAPI.stopDrag();
+        if (wasTap) {
+          const r = REACTIONS[reactionIdx % REACTIONS.length];
+          reactionIdx++;
+          pet.play?.(r.clip);
+          const line = r.lines[Math.floor(Math.random() * r.lines.length)];
+          showToast(line, 2200);
+        }
+      };
+
+      window.addEventListener('pointerup', endPointer);
+      window.addEventListener('pointercancel', endPointer);
+
+      window.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        window.petAPI.showContextMenu();
+      });
+
+      // Alt + Mouse Wheel -> quick resize
+      window.addEventListener(
+        'wheel',
+        (e) => {
+          if (!e.altKey) return;
+          e.preventDefault();
+          window.petAPI.resizeStep(e.deltaY < 0 ? 1 : -1);
+        },
+        { passive: false },
+      );
+
+      // IPC wiring from Electron main process
+      let lastHitSent = null;
+      window.petAPI.onCursor(({ x, y, inside }) => {
+        if (currentState.followCursor) {
+          pet.lookAt?.(x, y);
+        }
+        if (inside && !currentState.lockedClickThrough) {
+          const hit = isOpaquePixelAt(x, y);
+          if (hit !== lastHitSent) {
+            lastHitSent = hit;
+            pet.classList.toggle('hovering', hit);
+            window.petAPI.setHit(hit);
+          }
+          checkHeadPat(x, y, hit);
+        } else if (lastHitSent !== false) {
+          lastHitSent = false;
+          pet.classList.remove('hovering');
+        }
+      });
+
+      window.petAPI.onState(async (st) => {
+        currentState = st;
+        pet.style.width = `${st.size}px`;
+        stage.classList.toggle('ghost', Boolean(st.lockedClickThrough));
+        if (!st.followCursor) pet.rest?.();
+        await ensureCharacterLoaded(st.character);
+        pet.resize?.();
+      });
+
+      window.petAPI.onPlayAction((clip) => {
+        pet.play?.(clip);
+      });
+
+      window.petAPI.onToast((msg) => {
+        showToast(msg, 2600);
+      });
+    })();
+  </script>
+</body>
+</html>

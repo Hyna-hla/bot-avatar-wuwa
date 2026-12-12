@@ -590,7 +590,7 @@
     for (let rx = 0.45 * fw; rx <= 1.0 * fw; rx += 0.01 * fw)
       for (let q = 0.65; q <= 1.25; q += 0.01) {
         const ry = rx * q;
-        for (let cy = oy - 0.3 * fw; cy <= oy + 0.1 * fw; cy += 0.01 * fw) {
+        for (let cy = oy - 0.55 * fw; cy <= oy + 0.1 * fw; cy += 0.01 * fw) {
           const ex = ox - ox, ey = oy - cy; // ray origin relative to the ellipse center (cx = face center)
           let loss = 0;
           for (let j = 0; j < N; j++) {

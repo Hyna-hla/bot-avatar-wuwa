@@ -1,0 +1,15 @@
+{
+  "name": "desktop-pet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Wuthering Waves 2.5D Desktop Pet powered by @bot-avatar/core & Electron",
+  "main": "src/main.cjs",
+  "scripts": {
+    "prepare-assets": "node scripts/stage-assets.mjs",
+    "start": "node scripts/stage-assets.mjs && electron .",
+    "build:exe": "node scripts/build-win.mjs"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5"
+  }
+}

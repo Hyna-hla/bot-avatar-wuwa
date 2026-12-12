@@ -9,3 +9,5 @@ venv/
 tools/wuwa-pipeline/refs/
 tools/wuwa-pipeline/qa/
 tools/wuwa-pipeline/work/
+apps/desktop-pet/vendor/
+apps/desktop-pet/release/

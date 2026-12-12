@@ -201,9 +201,10 @@ export const WUWA_CHARACTERS = Object.freeze({
       extra: '#6FE7F0',
     },
     rigOverrides: {
+      hairSide: [0.30, 0.42],
       backExtra: { lag: 0.08, unlit: true },
       frontExtra: { mode: 'crown', opacity: 1 },
-      locks: { swing: 0.25 },
+      locks: { root: 0.63, full: 0.72, swing: 0.14, maxSwing: 0.06 },
     },
     promptDescriptor:
       'Chibi 2.5D head-only front-facing mochi avatar of Qingxiao (Wuthering Waves): cool azure-blue xianxia bound hair with top bun silhouette truncated cleanly at jawline, clear azure-blue irises, translucent cyan-blue resonance twin horns on frontExtra, diagonally protruding antique long hairpin and xianxia rear ribbon isolated on backExtra, graceful side hair strands, mouthless mochi face, strictly empty space below chin, flat cel-shaded sticker illustration on solid #888888 neutral gray backdrop.',

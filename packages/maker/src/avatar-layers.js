@@ -900,7 +900,7 @@
     const U = (x) => (x - x0) / side;
     const V = (y) => (y - y0) / side;
     const D = (d) => d / side;
-    const sil = Float32Array.from({ length: n }, (_, i) => Math.max(back.a[i], faceL.a[i]));
+    const sil = Float32Array.from({ length: n }, (_, i) => Math.max(back.a[i], faceL.a[i], hair.a[i]));
     const sk = fitSkull(sil, w, fcx, fcy, fb.w);
     const head = { x: U(sk.cx), y: V(sk.cy), rx: D(sk.rx), ry: D(sk.ry) };
     head.depth = +(0.87 * head.rx).toFixed(4);
@@ -1040,7 +1040,7 @@
       outlineFill: 0,
       hairDepth: 0.163 * head.rx,
       backDepth: -0.19 * head.rx,
-      hairRamp: [(fb.y0 + 0.42 * fb.h) / h, (fb.y0 + 0.75 * fb.h) / h],
+      hairRamp: [V(fb.y0 + 0.42 * fb.h), V(fb.y0 + 0.75 * fb.h)],
       backShell: { depth: 0.93 * head.rx, taper: [head.y + 0.1 * head.ry, head.y + 0.9 * head.ry], uv: 0.92 },
       locks: {
         root, full, x: [lx0, lx1], center, rootBlur: 0.06, swing: 0.35, maxSwing: 0.14,
