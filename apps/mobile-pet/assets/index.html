@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>鸣潮 2.5D 手机桌宠</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      outline: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 34%, #1a2236 0%, #0d111a 72%);
+      color: #eef4ff;
+      font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      padding: 16px 16px 20px;
+      justify-content: space-between;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #f6f9ff;
+    }
+    .brand-sub {
+      font-size: 11.5px;
+      color: #8fa3c8;
+    }
+    .float-btn {
+      padding: 9px 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(125, 226, 255, 0.55);
+      background: linear-gradient(135deg, rgba(48, 138, 212, 0.42), rgba(112, 224, 255, 0.24));
+      color: #e8fbff;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 4px 16px rgba(56, 189, 248, 0.22);
+    }
+    .float-btn.active {
+      border-color: rgba(252, 165, 165, 0.6);
+      background: linear-gradient(135deg, rgba(220, 72, 102, 0.42), rgba(248, 132, 152, 0.22));
+      color: #ffeef2;
+    }
+    .stage-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 260px;
+    }
+    #bubble {
+      margin-bottom: 10px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(18, 25, 42, 0.86);
+      border: 1px solid rgba(145, 228, 255, 0.36);
+      color: #f4f9ff;
+      font-size: 13px;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+    }
+    #bubble.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    bot-avatar#pet {
+      display: block;
+      width: 240px;
+      touch-action: none;
+    }
+    .hint {
+      margin-top: 14px;
+      font-size: 12px;
+      color: #7d91b5;
+      text-align: center;
+    }
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: rgba(18, 24, 38, 0.78);
+      border: 1px solid rgba(118, 148, 198, 0.22);
+      border-radius: 20px;
+      padding: 14px;
+    }
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .chips {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .chips::-webkit-scrollbar {
+      display: none;
+    }
+    .chip {
+      flex: 0 0 auto;
+      padding: 7px 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(132, 158, 204, 0.26);
+      background: rgba(28, 36, 56, 0.72);
+      color: #cbd9f2;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .chip.active {
+      border-color: rgba(135, 228, 255, 0.75);
+      background: rgba(62, 152, 226, 0.34);
+      color: #ffffff;
+    }
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: #9cb0d4;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: #67e8f9;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-title">鸣潮 · 2.5D 手机桌宠</div>
+        <div class="brand-sub" id="subStatus">手指滑动追踪视线 · 点击/摸头互动</div>
+      </div>
+      <button class="float-btn" id="btnFloat">开启桌面悬浮窗</button>
+    </div>
+
+    <div class="stage-wrap" id="touchZone">
+      <div id="bubble">今天也打起精神出发吧~ ♪</div>
+      <bot-avatar id="pet" blink="auto"></bot-avatar>
+      <div class="hint">单点触发动作 · 头顶左右轻抚摸头 · 悬浮窗支持跨应用常驻桌面</div>
+    </div>
+
+    <div class="panel">
+      <div class="chips" id="charList"></div>
+
+      <div class="chips">
+        <button class="chip" data-clip="happy">开心 (^ ^)</button>
+        <button class="chip" data-clip="nod">点头</button>
+        <button class="chip" data-clip="blink2">眨眼</button>
+        <button class="chip" data-clip="shake">摇头</button>
+        <button class="chip" data-clip="angry">鼓脸生气</button>
+        <button class="chip" id="btnGyro">体感陀螺仪: 关</button>
+      </div>
+
+      <div class="slider-row">
+        <span>悬浮窗大小</span>
+        <input type="range" id="sizeRange" min="110" max="230" value="150" />
+        <span id="sizeVal">150dp</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/bot-avatar.js"></script>
+  <script>
+    (() => {
+      const CHARACTERS = [
+        { id: 'aemeath', name: '爱弥斯', greet: '今天也打起精神出发吧~ ♪' },
+        { id: 'qingxiao', name: '清宵', greet: '流云随风，心境澄明。' },
+        { id: 'shorekeeper', name: '守岸人', greet: '我会一直在这里守望你。' },
+        { id: 'lily', name: '莉莉', greet: '白百合今日也开得正好呢。' },
+        { id: 'denia', name: '达妮娅', greet: '群星的轨迹，捕捉到啦！' },
+        { id: 'rover-female', name: '女漂泊者', greet: '收到，随时准备行动。' },
+        { id: 'rover-male', name: '男漂泊者', greet: '嗯，交给我吧。' },
+      ];
+
+      const pet = document.getElementById('pet');
+      const bubble = document.getElementById('bubble');
+      const charList = document.getElementById('charList');
+      const btnFloat = document.getElementById('btnFloat');
+      const btnGyro = document.getElementById('btnGyro');
+      const sizeRange = document.getElementById('sizeRange');
+      const sizeVal = document.getElementById('sizeVal');
+      const touchZone = document.getElementById('touchZone');
+
+      pet.unbindTracking?.();
+
+      const loaded = new Set();
+      let activeId = localStorage.getItem('wuwa_mobile_char') || 'aemeath';
+      let floatSizeDp = Number(localStorage.getItem('wuwa_mobile_size') || 150);
+      let gyroOn = false;
+      let toastTimer = 0;
+
+      sizeRange.value = String(floatSizeDp);
+      sizeVal.textContent = floatSizeDp + 'dp';
+
+      function toast(msg, ms = 2400) {
+        if (!msg) return;
+        bubble.textContent = msg;
+        bubble.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => bubble.classList.remove('visible'), ms);
+      }
+
+      async function loadCharacter(id) {
+        if (!loaded.has(id)) {
+          let pack = null;
+          if (window.AndroidPet?.loadPack) {
+            const raw = window.AndroidPet.loadPack(id);
+            if (raw) pack = JSON.parse(raw);
+          } else {
+            pack = await fetch(`vendor/avatars/${id}.json`).then((r) => r.json());
+          }
+          if (pack) {
+            window.BotAvatar.define(id, pack);
+            loaded.add(id);
+          }
+        }
+        activeId = id;
+        localStorage.setItem('wuwa_mobile_char', id);
+        pet.setAttribute('rig', id);
+        renderCharChips();
+        const meta = CHARACTERS.find((c) => c.id === id);
+        if (meta) toast(meta.greet);
+
+        if (window.AndroidPet?.isFloatingRunning?.()) {
+          window.AndroidPet.startFloatingPet(activeId, floatSizeDp, false);
+        }
+      }
+
+      function renderCharChips() {
+        charList.innerHTML = '';
+        for (const c of CHARACTERS) {
+          const btn = document.createElement('button');
+          btn.className = 'chip' + (c.id === activeId ? ' active' : '');
+          btn.textContent = c.name;
+          btn.onclick = () => loadCharacter(c.id);
+          charList.appendChild(btn);
+        }
+      }
+
+      for (const btn of document.querySelectorAll('[data-clip]')) {
+        btn.addEventListener('click', () => {
+          pet.play?.(btn.getAttribute('data-clip'));
+        });
+      }
+
+      btnGyro.addEventListener('click', () => {
+        gyroOn = !gyroOn;
+        btnGyro.classList.toggle('active', gyroOn);
+        btnGyro.textContent = '体感陀螺仪: ' + (gyroOn ? '开' : '关');
+        window.AndroidPet?.setGyro?.(gyroOn);
+        if (!gyroOn) pet.rest?.();
+        toast(gyroOn ? '已开启手机倾斜体感视线跟随' : '已切换为触控视线跟随', 2000);
+      });
+
+      window.__onNativeTilt = (gx, gy) => {
+        if (!gyroOn) return;
+        const box = pet.getBoundingClientRect();
+        const cx = box.left + box.width * 0.5 + gx * box.width * 1.35;
+        const cy = box.top + box.height * 0.5 + gy * box.height * 1.35;
+        pet.lookAt?.(cx, cy);
+      };
+
+      function refreshFloatButton() {
+        const running = Boolean(window.AndroidPet?.isFloatingRunning?.());
+        btnFloat.classList.toggle('active', running);
+        btnFloat.textContent = running ? '关闭桌面悬浮窗' : '开启桌面悬浮窗';
+      }
+
+      window.__onHostResume = refreshFloatButton;
+
+      btnFloat.addEventListener('click', () => {
+        if (!window.AndroidPet) {
+          toast('请在 Android 手机安装 APK 后开启系统悬浮窗');
+          return;
+        }
+        if (window.AndroidPet.isFloatingRunning()) {
+          window.AndroidPet.stopFloatingPet();
+          setTimeout(refreshFloatButton, 120);
+          toast('已收起桌面悬浮桌宠');
+          return;
+        }
+        if (!window.AndroidPet.canDrawOverlays()) {
+          toast('请先授予「显示在其他应用上层」悬浮窗权限，返回后再点一次即可！', 3800);
+          window.AndroidPet.requestOverlayPermission();
+          return;
+        }
+        window.AndroidPet.startFloatingPet(activeId, floatSizeDp, true);
+        setTimeout(refreshFloatButton, 150);
+      });
+
+      sizeRange.addEventListener('input', () => {
+        floatSizeDp = Number(sizeRange.value);
+        sizeVal.textContent = floatSizeDp + 'dp';
+        localStorage.setItem('wuwa_mobile_size', String(floatSizeDp));
+        if (window.AndroidPet?.isFloatingRunning?.()) {
+          window.AndroidPet.startFloatingPet(activeId, floatSizeDp, false);
+        }
+      });
+
+      // Touch tracking + head-pat + tap reaction on stage
+      let downPt = null;
+      let moved = false;
+      let patFlips = 0;
+      let lastPatX = null;
+      let lastPatDir = 0;
+      const CLIPS = ['happy', 'nod', 'blink2', 'shake', 'angry'];
+      let clipIdx = 0;
+
+      touchZone.addEventListener('pointerdown', (e) => {
+        downPt = { x: e.clientX, y: e.clientY };
+        moved = false;
+        patFlips = 0;
+        lastPatX = e.clientX;
+        lastPatDir = 0;
+        pet.lookAt?.(e.clientX, e.clientY);
+      });
+
+      touchZone.addEventListener('pointermove', (e) => {
+        if (!downPt) return;
+        if (Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) > 8) moved = true;
+        pet.lookAt?.(e.clientX, e.clientY);
+
+        const box = pet.getBoundingClientRect();
+        const relY = (e.clientY - box.top) / Math.max(1, box.height);
+        if (relY >= 0 && relY <= 0.42 && lastPatX != null) {
+          const dx = e.clientX - lastPatX;
+          if (Math.abs(dx) > 16) {
+            const dir = Math.sign(dx);
+            if (lastPatDir && dir !== lastPatDir) {
+              patFlips++;
+              if (patFlips >= 3) {
+                patFlips = 0;
+                pet.play?.('happy');
+                toast('摸头成功~ (^ ^)', 1800);
+              }
+            }
+            lastPatDir = dir;
+            lastPatX = e.clientX;
+          }
+        }
+      });
+
+      const endTouch = () => {
+        if (!downPt) return;
+        if (!moved) {
+          pet.play?.(CLIPS[clipIdx++ % CLIPS.length]);
+        }
+        downPt = null;
+        if (!gyroOn) setTimeout(() => pet.rest?.(), 1200);
+      };
+      touchZone.addEventListener('pointerup', endTouch);
+      touchZone.addEventListener('pointercancel', endTouch);
+
+      loadCharacter(activeId);
+      refreshFloatButton();
+    })();
+  </script>
+</body>
+</html>

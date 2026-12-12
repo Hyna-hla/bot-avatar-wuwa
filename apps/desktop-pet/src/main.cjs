@@ -10,6 +10,7 @@ const {
   globalShortcut,
   nativeImage,
 } = require('electron');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -41,11 +42,41 @@ if (!gotLock) {
 let win = null;
 let tray = null;
 let cursorTimer = null;
+let dragTimer = null;
 let isOpaqueHit = false;
 let lastIgnoreState = null;
 let dragOffset = null;
 let lastCursorX = null;
 let lastCursorY = null;
+
+// Explicitly tell Windows 11 DWM to NEVER draw a 1px window border or corner frame around the transparent pet window!
+function stripWin11DwmBorder(browserWin) {
+  if (process.platform !== 'win32' || !browserWin || browserWin.isDestroyed()) return;
+  try {
+    const buf = browserWin.getNativeWindowHandle();
+    const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0).toString() : buf.readUInt32LE(0).toString();
+    const ps = [
+      'Add-Type -TypeDefinition @"',
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public static class Win11Dwm {',
+      '  [DllImport("dwmapi.dll")]',
+      '  public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref uint val, int size);',
+      '}',
+      '"@;',
+      `$h = [IntPtr]::new([Int64]::Parse('${hwnd}'));`,
+      '$noBorder = [uint32]0xFFFFFFFE; [Win11Dwm]::DwmSetWindowAttribute($h, 34, [ref]$noBorder, 4) | Out-Null;',
+      '$noRound  = [uint32]1;          [Win11Dwm]::DwmSetWindowAttribute($h, 33, [ref]$noRound,  4) | Out-Null;',
+      '$ncOff    = [uint32]1;          [Win11Dwm]::DwmSetWindowAttribute($h, 2,  [ref]$ncOff,    4) | Out-Null;',
+    ].join(' ');
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
+      { windowsHide: true, timeout: 5000 },
+      () => {},
+    );
+  } catch {}
+}
 
 function settingsPath() {
   return path.join(app.getPath('userData'), 'wuwa-pet-settings.json');
@@ -269,24 +300,10 @@ function rebuildTrayMenu() {
 
 function startGlobalCursorLoop() {
   clearInterval(cursorTimer);
-  // 30Hz lightweight OS cursor check; emits ZERO IPC events when cursor is stationary!
+  // 60Hz lightweight OS cursor check; emits ZERO IPC events when cursor is stationary or while dragging!
   cursorTimer = setInterval(() => {
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed() || dragOffset) return;
     const pt = screen.getCursorScreenPoint();
-
-    // Smooth native main-process window drag (never drops even on rapid cross-monitor mouse flicks!)
-    if (dragOffset) {
-      const span = winSpanFor(state.size);
-      const nx = Math.round(pt.x - dragOffset.dx);
-      const ny = Math.round(pt.y - dragOffset.dy);
-      if (nx !== state.x || ny !== state.y) {
-        state.x = nx;
-        state.y = ny;
-        win.setBounds({ x: nx, y: ny, width: span, height: span });
-      }
-      return;
-    }
-
     if (pt.x === lastCursorX && pt.y === lastCursorY) return;
     lastCursorX = pt.x;
     lastCursorY = pt.y;
@@ -308,7 +325,27 @@ function startGlobalCursorLoop() {
         inside: insideWindow,
       });
     }
-  }, 32);
+  }, 16);
+}
+
+function startHighFpsDragLoop() {
+  clearInterval(dragTimer);
+  // 240Hz ultra-low-latency Win32 SetWindowPos loop during active drag (zero setBounds layout invalidation, zero IPC!)
+  dragTimer = setInterval(() => {
+    if (!dragOffset || !win || win.isDestroyed()) {
+      clearInterval(dragTimer);
+      dragTimer = null;
+      return;
+    }
+    const pt = screen.getCursorScreenPoint();
+    const nx = Math.round(pt.x - dragOffset.dx);
+    const ny = Math.round(pt.y - dragOffset.dy);
+    if (nx !== state.x || ny !== state.y) {
+      state.x = nx;
+      state.y = ny;
+      win.setPosition(nx, ny, false);
+    }
+  }, 4);
 }
 
 function createWindow() {
@@ -329,6 +366,9 @@ function createWindow() {
     height: span,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
+    thickFrame: false,
+    roundedCorners: false,
     resizable: false,
     movable: true,
     minimizable: false,
@@ -350,6 +390,8 @@ function createWindow() {
   // Highest desktop pet z-order level so she floats reliably over maximized editors & browsers
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  stripWin11DwmBorder(win);
+  win.on('focus', () => stripWin11DwmBorder(win));
   applyMouseIgnore(true);
 
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -419,11 +461,14 @@ ipcMain.on('pet:drag-start', () => {
   const b = win.getBounds();
   dragOffset = { dx: pt.x - b.x, dy: pt.y - b.y };
   applyMouseIgnore(false);
+  startHighFpsDragLoop();
 });
 
 ipcMain.on('pet:drag-stop', () => {
   if (!dragOffset) return;
   dragOffset = null;
+  clearInterval(dragTimer);
+  dragTimer = null;
   saveSettings();
 });
 
@@ -439,5 +484,6 @@ ipcMain.on('pet:context-menu', () => {
 
 app.on('will-quit', () => {
   clearInterval(cursorTimer);
+  clearInterval(dragTimer);
   globalShortcut.unregisterAll();
 });

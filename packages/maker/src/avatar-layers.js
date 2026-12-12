@@ -305,6 +305,39 @@
     }
   }
 
+  // For neckless floating 2.5D chibi heads (opts.preset): instead of painting a dark muddy
+  // neck-shadow under the lower chin that peeks out when looking up (pitch < 0), recess the
+  // internal cavity of `back` 36px upward inside any bare chin column where no rear hair hangs below.
+  function recessFloatingChin(back, face, fb) {
+    const w = back.w, h = back.h;
+    const minX = Math.max(0, fb.x0 - 6);
+    const maxX = Math.min(w - 1, fb.x1 + 6);
+    for (let x = minX; x <= maxX; x++) {
+      let chinY = -1;
+      for (let y = fb.y1; y >= fb.y0 + Math.floor(0.45 * fb.h); y--) {
+        if (face[y * w + x]) {
+          chinY = y;
+          break;
+        }
+      }
+      if (chinY < 0) continue;
+      // Check if genuine rear hair hangs well below the chin at this x column
+      const probeY1 = Math.min(h - 1, chinY + 14);
+      const probeY2 = Math.min(h - 1, chinY + 26);
+      const hasHangingRearHair = back.a[probeY1 * w + x] > 0.35 || back.a[probeY2 * w + x] > 0.35;
+      if (hasHangingRearHair) continue;
+
+      // Bare floating chin column: recess back.a smoothly 36px above chinY so -12° look-up never reveals back!
+      const cutStart = chinY - 44;
+      const cutFull = chinY - 32;
+      for (let y = Math.max(0, cutStart); y <= Math.min(h - 1, chinY + 6); y++) {
+        const idx = y * w + x;
+        const keep = 1 - smoothstep(cutStart, cutFull, y);
+        back.a[idx] *= keep;
+      }
+    }
+  }
+
   function eyePair(eyesL, fb) {
     const { w, h } = eyesL, n = w * h;
     let pair = null;
@@ -1269,7 +1302,8 @@
     const darkC = dominantColor(back, (i) => face[i] && back.a[i] > 0.99);
     const dark = darkC ? darkC.color : skin.map((c) => c * 0.5);
     if (opts.repair !== false) repairs.back = assembleBack(F, back, [backExtra, faceL, pair ? eyesL : null, hair, frontExtra]);
-    neckFill(back, face, faceL.a, fb, skin, dark);
+    if (opts.preset) recessFloatingChin(back, face, fb);
+    else neckFill(back, face, faceL.a, fb, skin, dark);
 
     for (const [k, a] of Object.entries(alignment))
       if ((k === 'hair' || k === 'eyes') && a.agree < 0.8) notes.push(`${k} 层和第一张对不上（只有 ${(a.agree * 100).toFixed(0)}% 的像素颜色一致），可能被重画了。`);
@@ -1544,7 +1578,8 @@
     await step('后发层');
     const darkC = dominantColor(back, (i) => face[i] && back.a[i] > 0.99);
     const dark = darkC ? darkC.color : skin.map((c) => c * 0.5);
-    neckFill(back, face, faceL.a, fb, skin, dark);
+    if (opts.preset) recessFloatingChin(back, face, fb);
+    else neckFill(back, face, faceL.a, fb, skin, dark);
 
     return assemblePack({
       F, backExtra, back, faceL, hair, eyesL, frontExtra, eyeSpec, pair, eyeCore, skin, skinLab, dark, face, fb, fcx, fcy, opts, step, notes,

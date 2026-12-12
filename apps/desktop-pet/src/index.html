@@ -8,6 +8,8 @@
       box-sizing: border-box;
       user-select: none;
       -webkit-user-drag: none;
+      outline: none !important;
+      border: none;
     }
     html, body {
       margin: 0;
@@ -16,6 +18,7 @@
       height: 100%;
       overflow: hidden;
       background: transparent !important;
+      box-shadow: none !important;
       font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
     }
     #stage {
@@ -34,11 +37,11 @@
       display: block;
       width: 220px;
       cursor: grab;
-      filter: drop-shadow(0 8px 18px rgba(8, 12, 24, 0.26));
-      transition: filter 0.18s ease;
+      will-change: transform;
     }
-    bot-avatar#pet.hovering {
-      filter: drop-shadow(0 10px 22px rgba(98, 210, 255, 0.34));
+    bot-avatar#pet canvas {
+      outline: none !important;
+      border: none !important;
     }
     bot-avatar#pet.dragging {
       cursor: grabbing;
@@ -249,6 +252,7 @@
       // IPC wiring from Electron main process
       let lastHitSent = null;
       window.petAPI.onCursor(({ x, y, inside }) => {
+        if (pointerDownPos) return;
         if (currentState.followCursor) {
           pet.lookAt?.(x, y);
         }
@@ -256,13 +260,11 @@
           const hit = isOpaquePixelAt(x, y);
           if (hit !== lastHitSent) {
             lastHitSent = hit;
-            pet.classList.toggle('hovering', hit);
             window.petAPI.setHit(hit);
           }
           checkHeadPat(x, y, hit);
         } else if (lastHitSent !== false) {
           lastHitSent = false;
-          pet.classList.remove('hovering');
         }
       });
 

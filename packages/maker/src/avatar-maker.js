@@ -697,6 +697,16 @@
     }
 
     rig.hairSide = [0.26, 0.38];
+    rig.supersample = 2;
+    if (rig.backShell) {
+      rig.backShell.taper = [
+        round4(rig.head.y - 0.05 * rig.head.ry),
+        round4(rig.head.y + 0.45 * rig.head.ry),
+      ];
+      rig.backShell.minDepth = 0;
+      rig.backShell.chinInset = 0.3;
+      rig.backShell.rimFeather = 0.075;
+    }
     if (rig.eyes) rig.eyes.style = ctx.eyeStyle ?? rig.eyes.style ?? 'wuwa';
 
     switch (preset) {

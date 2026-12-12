@@ -44,19 +44,45 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
       },
 
       toPng(w, h, getRgba) {
-        const c = canvas(w, h);
-        const id = new ImageData(w, h);
         const n = w * h;
+        const img = {
+          w,
+          h,
+          r: new Float32Array(n),
+          g: new Float32Array(n),
+          b: new Float32Array(n),
+          a: new Float32Array(n),
+        };
         for (let i = 0; i < n; i++) {
           const [r, g, b, a] = getRgba(i);
           if (a <= 0.002) continue;
-          id.data[i * 4] = Math.max(0, Math.min(255, Math.round(r)));
-          id.data[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(g)));
-          id.data[i * 4 + 2] = Math.max(0, Math.min(255, Math.round(b)));
-          id.data[i * 4 + 3] = Math.max(0, Math.min(255, Math.round(clamp01(a) * 255)));
+          img.r[i] = Math.max(0, Math.min(255, r));
+          img.g[i] = Math.max(0, Math.min(255, g));
+          img.b[i] = Math.max(0, Math.min(255, b));
+          img.a[i] = clamp01(a);
+        }
+        // Decontaminate outer 3px semi-transparent anti-aliased fringe RGB via EDT so WebP + premultiplied WebGL never show dark jaggies!
+        L.edtBleed(img, { rimPx: 3 });
+        const c = canvas(w, h);
+        const id = new ImageData(w, h);
+        for (let i = 0; i < n; i++) {
+          const a = img.a[i];
+          if (a <= 0.002) continue;
+          id.data[i * 4] = Math.round(img.r[i]);
+          id.data[i * 4 + 1] = Math.round(img.g[i]);
+          id.data[i * 4 + 2] = Math.round(img.b[i]);
+          id.data[i * 4 + 3] = Math.round(clamp01(a) * 255);
         }
         c.getContext('2d').putImageData(id, 0, 0);
         return c.toDataURL('image/png');
+      },
+
+      // Subpixel anti-aliased coverage ramp for cutout masks (eliminates 1-bit binary cutout staircase steps!)
+      softMask(mask, w, h, sigma = 1.0) {
+        const b = blur(Float32Array.from(mask), w, h, sigma);
+        const out = new Float32Array(w * h);
+        for (let i = 0; i < out.length; i++) out[i] = smoothstep(0.16, 0.84, b[i]);
+        return out;
       },
 
       // Remove disconnected tiny pixel islands (< minArea) while preserving smooth alpha edges within 3px of kept components
@@ -113,10 +139,10 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
           }
         }
 
-        // Smooth anti-aliased alpha contour via Gaussian blur + sharp smoothstep (eliminates all 1px staircase steps!)
-        const blurred = blur(Float32Array.from(cleanMask), w, h, 1.8);
+        // Smooth anti-aliased alpha contour via Gaussian blur + linear coverage smoothstep (eliminates all 1px staircase steps!)
+        const blurred = blur(Float32Array.from(cleanMask), w, h, 1.6);
         const alpha = new Float32Array(n);
-        for (let i = 0; i < n; i++) alpha[i] = smoothstep(0.38, 0.62, blurred[i]);
+        for (let i = 0; i < n; i++) alpha[i] = smoothstep(0.18, 0.82, blurred[i]);
 
         // Sample pure porcelain skin from lower-center chin area of F
         const skinDom = dominantColor(F, i => {
@@ -539,11 +565,15 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const keepFl = new Set(compsFl.filter(c => c.area > 300).map(c => c.id));
     const flowerMask = dilate(fillHoles(mapMask(n, i => keepFl.has(lbFl[i])), w, h), w, h, 2);
 
-    // frontExtra.png: 100% opaque (alpha = 1.0) on white lily blossoms, soft sheer (alpha = 0.85) ONLY on black lace veil!
+    // frontExtra.png: 100% opaque (alpha = 1.0) on white lily blossoms, soft sheer (alpha = 0.85) ONLY on black lace veil, with anti-aliased cutout borders!
+    const flowerSoft = OPT.softMask(flowerMask, w, h, 0.95);
+    const veilSoft = OPT.softMask(veilMask, w, h, 0.95);
     const frontExtraUrl = OPT.toPng(w, h, i => {
-      if (flowerMask[i]) return [F.r[i], F.g[i], F.b[i], F.a[i]];
-      if (veilMask[i]) return [F.r[i], F.g[i], F.b[i], F.a[i] * 0.85];
-      return [0, 0, 0, 0];
+      const af = flowerSoft[i];
+      const av = veilSoft[i] * 0.85;
+      const a = Math.max(af, av) * F.a[i];
+      if (a <= 0.005) return [0, 0, 0, 0];
+      return [F.r[i], F.g[i], F.b[i], a];
     });
 
     // 4. Solid unbroken lavender-to-rose-pink hair.png (keep ONLY the main lower bangs+curls component below flower wreath, zero detached upper islands!)
@@ -683,7 +713,8 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const wingBowMask = dilate(fillHoles(mapMask(n, i => keepW.has(lbW[i])), w, h), w, h, 1);
 
     const feMask = mapMask(n, i => headbandMask[i] || gemMask[i] || wingBowMask[i]);
-    const frontExtraUrl = OPT.toPng(w, h, i => feMask[i] ? [F.r[i], F.g[i], F.b[i], F.a[i]] : [0, 0, 0, 0]);
+    const feSoftD = OPT.softMask(feMask, w, h, 0.9);
+    const frontExtraUrl = OPT.toPng(w, h, i => feSoftD[i] > 0.005 ? [F.r[i], F.g[i], F.b[i], F.a[i] * feSoftD[i]] : [0, 0, 0, 0]);
 
     // Inpaint continuous pastel sakura-pink hair cushion underneath headband & gem clip in BOTH back.png and hair.png,
     // and unmix hair.png cleanly over face skin so zero dark crust or floating strand remains!
@@ -892,7 +923,8 @@ await withHeadlessPage(async ({ navigate, evaluate }) => {
     const bigWingMask = mainBW ? dilate(fillHoles(mapMask(n, i => lbBW[i] === mainBW.id), w, h), w, h, 1) : new Uint8Array(n);
 
     const feMask = mapMask(n, i => smallClipMask[i] || bigWingMask[i]);
-    const frontExtraUrl = OPT.toPng(w, h, i => feMask[i] ? [F.r[i], F.g[i], F.b[i], F.a[i]] : [0, 0, 0, 0]);
+    const feSoftA = OPT.softMask(feMask, w, h, 0.9);
+    const frontExtraUrl = OPT.toPng(w, h, i => feSoftA[i] > 0.005 ? [F.r[i], F.g[i], F.b[i], F.a[i] * feSoftA[i]] : [0, 0, 0, 0]);
 
     // Holographic halo ring + top 4-point star & circuit segments in backExtra.png
     const haloTopMask = mapMask(n, i => {

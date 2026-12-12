@@ -237,7 +237,7 @@
   // up doesn't grow hair under the chin.
   function buildBackMesh(rig) {
     const h = rig.head;
-    const { depth, taper: [t0, t1] } = rig.backShell;
+    const { depth, taper: [t0, t1], minDepth = 0.05, chinInset = 0 } = rig.backShell;
     const RINGS = [0, 0.25, 0.45, 0.6, 0.72, 0.82, 0.89, 0.94, 0.97, 0.985, 0.995, 1];
     const SEG = 192;
     const nv = 1 + (RINGS.length - 1) * SEG;
@@ -247,15 +247,19 @@
     const put = (k, r, a) => {
       const nx = r * Math.cos(a);
       const ny = r * Math.sin(a); // v-down
-      const u = h.x + nx * h.rx;
-      const v = h.y + ny * h.ry;
-      const d = depth * Math.max(0.05, 1 - smoothstep(t0, t1, v));
+      const vRaw = h.y + ny * h.ry;
+      const chinK = smoothstep(t0, t1, vRaw);
+      const inset = chinInset > 0 && ny > 0 ? 1 - chinInset * chinK * ny : 1;
+      const u = h.x + nx * inset * h.rx;
+      const v = h.y + ny * inset * h.ry;
+      const d = depth * Math.max(minDepth, 1 - chinK);
       const z = -d * Math.sqrt(Math.max(0, 1 - r * r));
       pos.set([u - 0.5, 0.5 - v, z], k * 3);
       uv.set([u, v], k * 2);
       // outward normal of the ellipsoid (u/rx)² + (v/ry)² + (z/d)² = 1, model y-up
-      const n = [nx / h.rx, -ny / h.ry, z / (d * d)];
-      const len = Math.hypot(...n);
+      const dSafe = chinInset > 0 ? Math.max(d, 1e-3) : d;
+      const n = [nx / h.rx, -ny / h.ry, z / (dSafe * dSafe)];
+      const len = Math.hypot(...n) || 1;
       nrm.set(n.map((c) => c / len), k * 3);
     };
     put(0, 0, 0);
@@ -639,6 +643,7 @@
     varying float vShade;
     varying float vShadeIn; // back shell seen from the inside (see the end of main)
     varying vec3 vView;     // back shell: the point turned with the head (before stretch / actions)
+    varying float vRimZ;    // |n2.z| for analytical back-shell horizon anti-aliasing
 
     // Smoothly push the short side(s) of [s.x, s.y] out by s.z / s.w; linear past the ends.
     float stretch(float x, vec4 s) {
@@ -719,6 +724,8 @@
       float w = 1.0 - p.z / uCam;
       gl_Position = vec4(p.xy * uScale, -p.z * w, w);
       vUV = uBackPass > 0.5 ? uBackUV.xy + (aUV - uBackUV.xy) * uBackUV.z : aUV;
+      vec3 n2All = uRot * nrm;
+      vRimZ = abs(n2All.z);
       if (uUnlit > 0.5) {
         vShade = 1.0;
         vShadeIn = 1.0;
@@ -726,7 +733,7 @@
         // Only the *change* in lighting is applied, so the rest pose is exactly the drawing:
         // the side turning toward the light brightens a touch, the side turning away dims.
         // Brightening is damped: the skin is already near white and would just wash out.
-        vec3 n2 = uRot * nrm;
+        vec3 n2 = n2All;
         // The back shell only ever shows texels from near the outline, drawn as lit at the rim.
         vec3 n0 = uBackPass > 0.5 ? normalize(vec3(nrm.xy, 0.001)) : nrm;
         float d = max(dot(n2, uLight), 0.0) - max(dot(n0, uLight), 0.0);
@@ -758,6 +765,7 @@
     uniform float uEyeStyle;  // 0.0 = solid, 1.0 = wuwa
     uniform float uBackPass;
     uniform float uBackFade;   // the back shell fades in as the head leaves the drawn pose
+    uniform float uShellRim;   // analytical horizon rim feather on back shell (0 = off)
     // Expressions. uForm = 0: the eyes exactly as drawn. 1: reshape them —
     uniform float uForm;
     uniform vec3 uFormK;       // lid (1 open → 0 closed), bend (closed line → ^ arc), cut (angry slant)
@@ -770,6 +778,7 @@
     varying float vShade;
     varying float vShadeIn;
     varying vec3 vView;
+    varying float vRimZ;
     // Back shell colors from the outline (see measureShellMap); uShellOn 0 = use vUV instead.
     uniform float uShellOn;
     uniform sampler2D uShellMap;
@@ -932,7 +941,10 @@
         c.rgb = mix(c.rgb, uSkin * c.a, erase);
         c.rgb = mix(c.rgb, uIris * c.a, moved);
       }
-      if (uBackPass > 0.5) c *= uBackFade;
+      if (uBackPass > 0.5) {
+        c *= uBackFade;
+        if (uShellRim > 0.0) c *= smoothstep(0.0, uShellRim, vRimZ);
+      }
       c *= uAlpha;
       if (c.a < uCutoff) discard;
       c.rgb *= uBackPass > 0.5 && !gl_FrontFacing ? vShadeIn : vShade;
@@ -989,6 +1001,7 @@
         uBackPass: U('uBackPass'),
         uBackUV: U('uBackUV'),
         uBackFade: U('uBackFade'),
+        uShellRim: U('uShellRim'),
         uLight: U('uLight'),
         uShade: U('uShade'),
         uRot: U('uRot'),
@@ -1045,6 +1058,7 @@
       gl.uniform3f(U('uFloatK'), 0, 0, 1);
       gl.uniform1i(U('uShellMap'), 3);
       gl.uniform1f(U('uShellOn'), 0);
+      gl.uniform1f(U('uShellRim'), 0);
       gl.uniform1f(U('uFlatPlane'), 0);
       gl.uniform1f(U('uUnlit'), 0);
       gl.uniform1f(U('uAlpha'), 1);
@@ -1458,6 +1472,7 @@
           // it in over the first few degrees of turning.
           const turned = Math.acos(Math.min(1, Math.max(-1, (rot[0] + rot[4] + rot[8] - 1) / 2))) / DEG;
           gl.uniform1f(loc.uBackFade, smoothstep(0, 0.08, turned));
+          gl.uniform1f(loc.uShellRim, rig.backShell.rimFeather ?? 0);
           gl.enable(gl.DEPTH_TEST);
           gl.depthMask(true);
           gl.depthFunc(gl.LESS);
@@ -1473,6 +1488,7 @@
           gl.clear(gl.DEPTH_BUFFER_BIT);
           gl.uniform1f(loc.uBackPass, 0);
           gl.uniform1f(loc.uShellOn, 0);
+          gl.uniform1f(loc.uShellRim, 0);
           bind(m);
         }
         gl.disable(gl.DEPTH_TEST);
@@ -1979,11 +1995,17 @@
     }
 
     resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const ss = this.config.supersample ?? 1;
+      const dpr = Math.min((window.devicePixelRatio || 1) * ss, 4);
       const box = this.getBoundingClientRect();
-      const side = Math.round(box.width * (1 + 2 * bleedOf(this.config)) * dpr);
+      const rawSide = Math.round(box.width * (1 + 2 * bleedOf(this.config)) * dpr);
+      const side = ss > 1 ? Math.min(rawSide, 1536) : rawSide;
       if (side && side !== this.canvas.width) {
         this.canvas.width = this.canvas.height = side;
+        if (this.ctx) {
+          this.ctx.imageSmoothingEnabled = true;
+          if ('imageSmoothingQuality' in this.ctx) this.ctx.imageSmoothingQuality = 'high';
+        }
         renderer?.draw(this);
       }
     }

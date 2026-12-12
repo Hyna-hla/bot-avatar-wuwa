@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>WuWa Overlay Pet</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      outline: none !important;
+      border: none !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    bot-avatar#pet {
+      display: block;
+      width: 150px;
+    }
+    #bubble {
+      position: absolute;
+      top: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(16, 22, 36, 0.86);
+      border: 1px solid rgba(135, 228, 255, 0.42) !important;
+      color: #f4f9ff;
+      font-size: 11px;
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+      pointer-events: none;
+      z-index: 10;
+    }
+    #bubble.visible {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="bubble"></div>
+    <bot-avatar id="pet" blink="auto"></bot-avatar>
+  </div>
+
+  <script src="vendor/bot-avatar.js"></script>
+  <script>
+    (() => {
+      const ORDER = ['aemeath', 'qingxiao', 'shorekeeper', 'lily', 'denia', 'rover-female', 'rover-male'];
+      const NAMES = {
+        aemeath: '爱弥斯',
+        qingxiao: '清宵',
+        shorekeeper: '守岸人',
+        lily: '莉莉',
+        denia: '达妮娅',
+        'rover-female': '女漂泊者',
+        'rover-male': '男漂泊者',
+      };
+      const CLIPS = ['happy', 'nod', 'blink2', 'shake', 'angry'];
+
+      const pet = document.getElementById('pet');
+      const bubble = document.getElementById('bubble');
+      pet.unbindTracking?.();
+
+      const loaded = new Set();
+      let currentId = 'aemeath';
+      let clipIdx = 0;
+      let timer = 0;
+
+      function say(text) {
+        bubble.textContent = text;
+        bubble.classList.add('visible');
+        clearTimeout(timer);
+        timer = setTimeout(() => bubble.classList.remove('visible'), 1700);
+      }
+
+      async function setChar(id) {
+        if (!ORDER.includes(id)) id = 'aemeath';
+        if (!loaded.has(id)) {
+          const raw = window.AndroidOverlay?.loadPack?.(id);
+          if (raw) {
+            window.BotAvatar.define(id, JSON.parse(raw));
+            loaded.add(id);
+          }
+        }
+        currentId = id;
+        pet.setAttribute('rig', id);
+        pet.resize?.();
+      }
+
+      window.__applyOverlayConfig = (charId, sizeDp) => {
+        if (sizeDp) pet.style.width = `${sizeDp}px`;
+        setChar(charId);
+      };
+
+      window.__tapReact = () => {
+        const clip = CLIPS[clipIdx++ % CLIPS.length];
+        pet.play?.(clip);
+        if (clip === 'happy') say('哼哼~ ♪');
+      };
+
+      window.__nextCharacter = () => {
+        const next = ORDER[(ORDER.indexOf(currentId) + 1) % ORDER.length];
+        setChar(next);
+        say(NAMES[next] + ' 登场~');
+      };
+
+      window.__onDragGaze = (gx, gy) => {
+        const b = pet.getBoundingClientRect();
+        pet.lookAt?.(b.left + b.width * (0.5 + gx), b.top + b.height * (0.5 + gy));
+      };
+
+      window.__onDragEnd = () => {
+        pet.rest?.();
+      };
+    })();
+  </script>
+</body>
+</html>

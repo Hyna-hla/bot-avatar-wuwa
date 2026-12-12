@@ -1,0 +1,9 @@
+{
+  "name": "mobile-pet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Wuthering Waves 2.5D Android Mobile & System Floating Overlay Pet APK",
+  "scripts": {
+    "build:apk": "node scripts/build-apk.mjs"
+  }
+}

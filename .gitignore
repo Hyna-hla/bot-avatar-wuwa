@@ -11,3 +11,10 @@ tools/wuwa-pipeline/qa/
 tools/wuwa-pipeline/work/
 apps/desktop-pet/vendor/
 apps/desktop-pet/release/
+apps/mobile-pet/assets/vendor/
+apps/mobile-pet/build/
+apps/mobile-pet/release/
+apps/mobile-pet/res/mipmap-hdpi/
+apps/mobile-pet/res/mipmap-xxhdpi/
+apps/mobile-pet/*.jks
+apps/mobile-pet/*.idsig

@@ -14,6 +14,8 @@ importers:
         specifier: ^35.1.5
         version: 35.1.5
 
+  apps/mobile-pet: {}
+
   apps/playground:
     dependencies:
       '@bot-avatar/core':
