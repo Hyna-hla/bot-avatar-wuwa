@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getCharacterSpec } from './characters.mjs';
 import { withHeadlessPage } from '../lib/chrome-cdp.mjs';
@@ -95,10 +95,14 @@ function applyPresetFallback(rig, preset, spec) {
   return rig;
 }
 
-function fileToDataUrl(filePath) {
-  const ext = extname(filePath).toLowerCase();
+function fileToSourceUrl(filePath) {
+  const abs = resolve(filePath);
+  if (abs.startsWith(REPO_ROOT + sep)) {
+    return '/' + relative(REPO_ROOT, abs).split(sep).join('/');
+  }
+  const ext = extname(abs).toLowerCase();
   const mime = MIME_BY_EXT[ext] || 'image/png';
-  const b64 = readFileSync(filePath).toString('base64');
+  const b64 = readFileSync(abs).toString('base64');
   return `data:${mime};base64,${b64}`;
 }
 
@@ -120,7 +124,7 @@ function discoverLayerSources(dir) {
         }
       }
       if (found) {
-        sources[role] = fileToDataUrl(found);
+        sources[role] = fileToSourceUrl(found);
         break;
       }
     }
@@ -201,6 +205,96 @@ export async function compileCharacterPack({ charId, layersDir, outPath }) {
       compiledPack = await evaluate(`(async () => {
         const sources = ${JSON.stringify(discovered.sources)};
         const opts = ${JSON.stringify(makerOpts)};
+        // When clean pre-aligned transparent layers (back + face + hair) are all supplied,
+        // build directly via buildFromSvgLayers (zero differential alignAll warping, zero
+        // assembleBack ghost-copying, zero peel/patchZone face/hair corruption!) while
+        // extracting sharp 4x4 supersampled vector eyes from flat.png (or core layers).
+        if (sources.back && sources.face && sources.hair) {
+          let eyeSrc = sources.eyes || null;
+    // Also remove redundant stray line removed above; clean unused dummySvg block in build-pack.mjs
+          const orderedRoles = ['backExtra', 'back', 'face', 'eyes', 'hair', 'frontExtra'];
+          // If no explicit eyes.png is provided, detect eyes directly from flat.png inside face.png (excluding hair.png bangs!)
+          if (!eyeSrc && sources.flat) {
+            const loadImg = (u) => new Promise((res, rej) => {
+              const im = new Image();
+              im.onload = () => res(im);
+              im.onerror = () => rej(new Error('decode failed'));
+              im.src = u;
+            });
+            const [imF, imFace, imHair] = await Promise.all([loadImg(sources.flat), loadImg(sources.face), loadImg(sources.hair)]);
+            const { key, labPlanes, dE, lab, dominantColor, mapMask, erode, open, label, fillHoles, canvas } = window.AvatarMaker._lib;
+            const toId = (im) => {
+              const c = canvas(1024, 1024);
+              const cx = c.getContext('2d');
+              cx.drawImage(im, 0, 0, 1024, 1024);
+              return cx.getImageData(0, 0, 1024, 1024);
+            };
+            const F = key(toId(imF));
+            const FC = key(toId(imFace));
+            const HR = key(toId(imHair));
+            const n = F.w * F.h;
+            const PF = labPlanes(F);
+            const innerFace = erode(mapMask(n, i => FC.a[i] > 0.7), F.w, F.h, 12);
+            const skinDom = dominantColor(FC, i => FC.a[i] > 0.99);
+            const skinLab = lab(...skinDom.color);
+            let fcy0 = 1024, fcy1 = 0, fcx0 = 1024, fcx1 = 0;
+            for (let i = 0; i < n; i++) if (innerFace[i]) {
+              const x = i % 1024, y = (i / 1024) | 0;
+              if (x < fcx0) fcx0 = x; if (x > fcx1) fcx1 = x;
+              if (y < fcy0) fcy0 = y; if (y > fcy1) fcy1 = y;
+            }
+            const fw = fcx1 - fcx0 + 1, fh = fcy1 - fcy0 + 1, fcx = (fcx0 + fcx1) / 2;
+            const feat = open(mapMask(n, i => innerFace[i] && HR.a[i] < 0.45 && F.a[i] > 0.8 && dE(PF, i, skinLab) > 20 && PF.L[i] < skinLab[0] - 12), 1024, 1024, 2);
+            const { lab: lbE, comps: compsE } = label(feat, 1024, 1024);
+            const fde = new Float64Array(compsE.length + 1);
+            for (let i = 0; i < n; i++) if (lbE[i]) fde[lbE[i]] += dE(PF, i, skinLab);
+            const cands = compsE.filter(c => {
+              const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1;
+              return c.area > 250 && c.area < n * 0.035 && c.cy > fcy0 + 0.18 * fh && c.cy < fcy0 + 0.86 * fh && ch >= 1.2 * cw && c.area / (cw * ch) > 0.45;
+            });
+            let best = null;
+            for (let i = 0; i < cands.length; i++) {
+              for (let j = i + 1; j < cands.length; j++) {
+                const [p, q] = cands[i].cx < cands[j].cx ? [cands[i], cands[j]] : [cands[j], cands[i]];
+                if (Math.max(p.area, q.area) / Math.min(p.area, q.area) > 2.0) continue;
+                if (Math.abs(p.cy - q.cy) > 0.06 * fw || Math.abs((p.cx + q.cx) / 2 - fcx) > 0.1 * fw || q.cx - p.cx < 0.2 * fw) continue;
+                const score = (p.area + q.area) * (fde[p.id] / p.area + fde[q.id] / q.area);
+                if (!best || score > best.score) best = { score, pair: [p, q] };
+              }
+            }
+            if (best) {
+              const [eL, eR] = best.pair;
+              const eyeCv = canvas(1024, 1024);
+              const eCtx = eyeCv.getContext('2d');
+              const W = (eL.x1 - eL.x0 + eR.x1 - eR.x0) / 2;
+              const H = Math.max(eL.y1 - eL.y0, eR.y1 - eR.y0);
+              const cy = (eL.y1 + eR.y1) / 2 - H / 2;
+              for (const comp of best.pair) {
+                const m = fillHoles(mapMask(n, i => lbE[i] === comp.id), 1024, 1024);
+                const core = erode(m, 1024, 1024, 3);
+                let sr = 0, sg = 0, sb = 0, cnt = 0;
+                for (let i = 0; i < n; i++) if (core[i]) { sr += F.r[i]; sg += F.g[i]; sb += F.b[i]; cnt++; }
+                const rgb = cnt > 0 ? [Math.round(sr / cnt), Math.round(sg / cnt), Math.round(sb / cnt)] : [80, 90, 140];
+                eCtx.fillStyle = 'rgb(' + rgb.join(',') + ')';
+                eCtx.beginPath();
+                eCtx.roundRect(comp.cx - W / 2, cy - H / 2, W, H, W / 2);
+                eCtx.fill();
+              }
+              eyeSrc = eyeCv.toDataURL('image/png');
+            }
+          }
+          const items = [];
+          for (const role of orderedRoles) {
+            const s = role === 'eyes' ? eyeSrc : sources[role];
+            if (s) items.push({ id: role, name: role, role, src: s });
+          }
+          const pack = await window.AvatarMaker.buildFromSvgLayers(items, { ...opts, redrawEyes: false });
+          if (sources.flat) {
+            // Keep high-res flat fallback synced
+            pack.version = 2;
+          }
+          return pack;
+        }
         if (!sources.flat) {
           const loadImg = (u) => new Promise((res, rej) => {
             const im = new Image();

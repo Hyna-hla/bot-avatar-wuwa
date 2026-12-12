@@ -876,12 +876,12 @@
     const hasBackExtra = hasNonEmptyAlpha(backExtra, 0.01);
     const hasFrontExtra = hasNonEmptyAlpha(frontExtra, 0.01);
     const layers = {
-      ...(hasBackExtra ? { backExtra: encode(backExtra, 0.95, true) } : {}),
+      ...(hasBackExtra ? { backExtra: encode(backExtra, 0.96) } : {}),
       back: encode(back, 0.94),
       face: encode(faceL, 0.94),
       hair: encode(hair, 0.94),
       eyes: pair ? (eyeSpec ? encodeDrawnEyes(eyeSpec) : encode(eyesL, 0.95, losslessEyes)) : null,
-      ...(hasFrontExtra ? { frontExtra: encode(frontExtra, 0.95, true) } : {}),
+      ...(hasFrontExtra ? { frontExtra: encode(frontExtra, 0.96) } : {}),
       flat: encode(F, 0.9),
     };
 
@@ -1263,38 +1263,6 @@
     if (!drawEyes && eyesL) {
       ({ pair, eyeCore } = eyePair(eyesL, fb));
       if (!pair) notes.push('眼睛那一层里没找到左右一对眼睛，头像只会转头、眼睛不会单独动。');
-    }
-
-    // Paint the hidden upper temple/forehead rim of `faceL` (above eye level, where `hair` covers
-    // it at rest) with the overlying hair's color — and trim any bald crown sticking too close to
-    // the outer head silhouette — so turning ±18° never reveals a pale skin sliver between hair
-    // and back hair (mirrors classic avatar-maker.js's `rim` pass, without touching ears or cheeks).
-    if (opts.repair !== false && hair) {
-      const eyeMidY = pair ? (pair.eyes[0].cy + pair.eyes[1].cy) / 2 : fb.y0 + 0.52 * fb.h;
-      const earCutY = pair ? Math.min(pair.eyes[0].y0, pair.eyes[1].y0) - 0.04 * fb.h : fb.y0 + 0.36 * fb.h;
-      const innerFaceRim = erode(face, w, h, Math.max(4, Math.round(16 * (w / 1024))));
-      const backInset = back.a.some((a) => a > 0.5)
-        ? erode(mapMask(n, (i) => back.a[i] > 0.5), w, h, Math.max(4, Math.round(18 * (w / 1024))))
-        : null;
-      const eyeSafe = pair ? dilate(eyeCore, w, h, 6) : null;
-      for (let i = 0; i < n; i++) {
-        if (faceL.a[i] <= 0) continue;
-        const y = (i / w) | 0;
-        if (y >= eyeMidY || (eyeSafe && eyeSafe[i])) continue;
-        // Trim bald crown pixels above ear height that reach within 24px of back's outer silhouette
-        if (y < earCutY && backInset && !backInset[i] && !near(F, faceL, i)) {
-          faceL.a[i] = 0;
-          continue;
-        }
-        // Color the outer 22px upper temple/forehead rim hidden behind bangs (including feathered
-        // hair roots where 0.05 < hair.a < 0.9) with F's hair color so ±18° turns never show white skin
-        if (!innerFaceRim[i] && (hair.a[i] > 0.08 || (F.a[i] > 0.85 && !near(F, faceL, i)))) {
-          const src = hair.a[i] > 0.5 ? hair : F;
-          faceL.r[i] = src.r[i];
-          faceL.g[i] = src.g[i];
-          faceL.b[i] = src.b[i];
-        }
-      }
     }
 
     await step('后发层');

@@ -726,6 +726,7 @@
           rig.locks.swing = 0.38;
           rig.locks.maxSwing = 0.15;
         }
+        rig.frontExtraDepth = round4(0.178 * rx);
         rig.frontExtra = {
           mode: ctx.frontExtraMode ?? 'crown',
           opacity: round4(ctx.frontExtraOpacity ?? 1),
@@ -734,6 +735,7 @@
       case 'tall-ponytail':
         rig.backExtraDepth = round4(-0.41 * rx);
         rig.backExtra = { lag: 0.14, unlit: true };
+        rig.frontExtraDepth = round4(0.178 * rx);
         rig.frontExtra = {
           mode: ctx.frontExtraMode ?? 'crown',
           opacity: round4(ctx.frontExtraOpacity ?? 1),
@@ -742,6 +744,7 @@
       case 'tall-bun':
         rig.backExtraDepth = round4(-0.38 * rx);
         rig.backExtra = { lag: 0.08, unlit: true };
+        rig.frontExtraDepth = round4(0.178 * rx);
         rig.frontExtra = {
           mode: ctx.frontExtraMode ?? 'crown',
           opacity: round4(ctx.frontExtraOpacity ?? 1),

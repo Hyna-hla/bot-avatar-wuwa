@@ -39,7 +39,9 @@ export const WUWA_CHARACTERS = Object.freeze({
       extra: '#D6EEFF',
     },
     rigOverrides: {
-      frontExtra: { mode: 'veil', opacity: 0.86, swingScale: 0.65 },
+      backExtraDepth: -0.13,
+      backExtra: { lag: 0.1, unlit: true },
+      frontExtra: { mode: 'veil', opacity: 1, swingScale: 0.65 },
     },
     promptDescriptor:
       'Chibi 2.5D head-only front-facing mochi avatar of The Shorekeeper (Wuthering Waves): soft ice-blue to pale-white gradient short bob hair, luminous pale amber-gold irises, signature translucent blue-and-white butterfly-wing head veil with crown butterfly ornament on frontExtra, mouthless plump mochi cheeks, clean empty space directly below chin, flat cel-shaded sticker illustration on solid #2B303A dark slate backdrop.',
@@ -165,6 +167,7 @@ export const WUWA_CHARACTERS = Object.freeze({
       extra: '#8BE9FF',
     },
     rigOverrides: {
+      zoom: 1.16,
       backExtraDepth: -0.15,
       backExtra: { lag: 0.14, unlit: true },
       frontExtra: { mode: 'crown', opacity: 1 },
@@ -231,7 +234,7 @@ export const WUWA_CHARACTERS = Object.freeze({
       extra: '#26242E',
     },
     rigOverrides: {
-      frontExtra: { mode: 'veil', opacity: 0.85, swingScale: 0.65 },
+      frontExtra: { mode: 'veil', opacity: 1, swingScale: 0.65 },
     },
     promptDescriptor:
       'Chibi 2.5D head-only front-facing mochi avatar of Lily (Wuthering Waves): soft lavender to rosy-purple gradient wavy hair truncated cleanly at jawline with voluminous curled side locks framing the cheeks and strictly open empty space directly under the chin, gentle violet irises, sheer black translucent head veil adorned with pure white lily blossoms on frontExtra, mouthless mochi face, flat cel-shaded sticker illustration on solid #888888 neutral gray backdrop.',

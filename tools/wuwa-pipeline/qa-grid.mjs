@@ -1,15 +1,20 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { withHeadlessPage } from '../lib/chrome-cdp.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 function resolvePackInput(packOrPath) {
   if (typeof packOrPath === 'string') {
     const abs = resolve(packOrPath);
-    return JSON.parse(readFileSync(abs, 'utf8'));
+    const httpUrl = abs.startsWith(REPO_ROOT + sep)
+      ? '/' + relative(REPO_ROOT, abs).split(sep).join('/')
+      : null;
+    return { pack: JSON.parse(readFileSync(abs, 'utf8')), httpUrl };
   }
   if (packOrPath && typeof packOrPath === 'object') {
-    return packOrPath;
+    return { pack: packOrPath, httpUrl: null };
   }
   throw new TypeError('runPackQa expected a pack JSON file path string or an in-memory AvatarPack object.');
 }
@@ -23,7 +28,7 @@ function resolvePackInput(packOrPath) {
  * @returns {Promise<{ ok: boolean, errors: string[], metrics: { hasEyes: boolean, borderClipPx: number, chinDarkBowlRatio: number, restOpaquePx: number } }>}
  */
 export async function runPackQa(packOrPath, outPngPath) {
-  const pack = resolvePackInput(packOrPath);
+  const { pack, httpUrl } = resolvePackInput(packOrPath);
 
   let metrics = null;
   let pngBuffer = null;
@@ -31,7 +36,11 @@ export async function runPackQa(packOrPath, outPngPath) {
   await withHeadlessPage(
     async ({ navigate, evaluate, screenshot, setViewport }) => {
       await navigate('/tools/wuwa-pipeline/qa-stage.html');
-      await evaluate(`window.renderQaSheet(${JSON.stringify(pack)})`);
+      if (httpUrl) {
+        await evaluate(`fetch(${JSON.stringify(httpUrl)}).then((r) => r.json()).then((p) => window.renderQaSheet(p))`);
+      } else {
+        await evaluate(`window.renderQaSheet(${JSON.stringify(pack)})`);
+      }
 
       if (outPngPath) {
         const [docW, docH] = await evaluate(

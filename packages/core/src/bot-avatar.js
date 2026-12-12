@@ -668,7 +668,7 @@
       float dz = uDz;
       if (uRamp.y > uRamp.x) dz = mix(uRamp.z, uDz, smoothstep(uRamp.x, uRamp.y, aUV.y));
       if (uHang > 0.5 && uFloatK.x > 0.5) dz = mix(uRamp.z, dz, smoothstep(uFloatK.y, uFloatK.z, texture2D(uFloat, aUV).r));
-      if (uHang > 0.5 && uSide.y > uSide.x) dz = mix(dz, uSide.z, smoothstep(uSide.x, uSide.y, abs(aUV.x - 0.5)));
+      if (uSide.y > uSide.x) dz = mix(dz, uSide.z, smoothstep(uSide.x, uSide.y, abs(aUV.x - 0.5)));
       vec3 a = uFlatPlane > 0.5 ? vec3(aPos.xy, uDz) : aPos + vec3(0.0, 0.0, dz * inside);
       // Side locks: the hanging part lies in its root's depth plane, a vertical strand.
       float wh = aHang * uHang;
@@ -1527,11 +1527,13 @@
       if (av.frontExtraTex) {
         const fe = rig.frontExtra;
         const isVeil = fe?.mode === 'veil';
+        const feSide = fe?.side ?? rig.hairSide;
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(false);
         gl.uniform1f(loc.uCutoff, 0.002);
         gl.uniform1f(loc.uAlpha, fe?.opacity ?? 1.0);
         layer(av.frontExtraTex, rig.frontExtraDepth ?? 0.085, false);
+        if (feSide) gl.uniform3f(loc.uSide, feSide[0], feSide[1], rig.backDepth ?? -0.08);
         if (isVeil) {
           gl.uniform1f(loc.uHang, 1);
           gl.uniform1f(loc.uSwing, swing * (fe?.swingScale ?? 0.65));
@@ -1544,6 +1546,7 @@
         gl.uniform1f(loc.uAlpha, 1);
         gl.uniform1f(loc.uHang, 0);
         gl.uniform3f(loc.uRamp, 0, 0, 0);
+        gl.uniform3f(loc.uSide, 0, 0, 0);
         gl.uniform1f(loc.uSwing, swing);
       }
 
