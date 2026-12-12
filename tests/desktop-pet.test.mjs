@@ -75,7 +75,7 @@ test('mobile-pet Android APK project wires MainActivity, FloatingPetService over
   assert.ok(indexHtml.includes('<bot-avatar id="pet"'), 'mobile index.html mounts <bot-avatar>');
   assert.ok(overlayHtml.includes('<bot-avatar id="pet"'), 'mobile overlay.html mounts <bot-avatar>');
 
-  const apkPath = path.join(mobileRoot, 'release/WuWa-Mobile-Pet-v1.0.0.apk');
+  const apkPath = path.join(mobileRoot, 'release/WuWa-Mobile-Pet-v1.0.1.apk');
   if (fs.existsSync(apkPath)) {
     const buf = fs.readFileSync(apkPath);
     // ZIP local file header magic PK\x03\x04
@@ -94,6 +94,29 @@ test('mobile-pet Android APK project wires MainActivity, FloatingPetService over
       'assets/vendor/avatars/shorekeeper.json',
     ]) {
       assert.ok(ascii.includes(entry), `APK contains ${entry}`);
+    }
+
+    // Verify Android 11-16 mandatory 4-byte uncompressed alignment on resources.arsc & classes.dex
+    let eocd = buf.length - 22;
+    while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+    assert.ok(eocd > 0, 'EOCD present');
+    const total = buf.readUInt16LE(eocd + 10);
+    let cdOff = buf.readUInt32LE(eocd + 16);
+    for (let i = 0; i < total; i++) {
+      const flags = buf.readUInt16LE(cdOff + 8);
+      const method = buf.readUInt16LE(cdOff + 10);
+      const nameLen = buf.readUInt16LE(cdOff + 28);
+      const extraLen = buf.readUInt16LE(cdOff + 30);
+      const commentLen = buf.readUInt16LE(cdOff + 32);
+      const lfhOff = buf.readUInt32LE(cdOff + 42);
+      const name = buf.subarray(cdOff + 46, cdOff + 46 + nameLen).toString('utf8');
+      const dataOff = lfhOff + 30 + buf.readUInt16LE(lfhOff + 26) + buf.readUInt16LE(lfhOff + 28);
+      assert.equal(flags & 0x0008, 0, `${name} has no streaming data descriptor`);
+      if (name === 'resources.arsc' || name === 'classes.dex') {
+        assert.equal(method, 0, `${name} stored uncompressed`);
+        assert.equal(dataOff % 4, 0, `${name} 4-byte aligned for Android 16`);
+      }
+      cdOff += 46 + nameLen + extraLen + commentLen;
     }
   }
 });
