@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   onCursor: (cb) => ipcRenderer.on('pet:cursor', (_e, pt) => cb(pt)),
   onPlayAction: (cb) => ipcRenderer.on('pet:play', (_e, action) => cb(action)),
   onToast: (cb) => ipcRenderer.on('pet:toast', (_e, text) => cb(text)),
+  onHud: (cb) => ipcRenderer.on('pet:hud', (_e, hud) => cb(hud)),
   setHit: (opaque) => ipcRenderer.send('pet:hit', Boolean(opaque)),
   startDrag: () => ipcRenderer.send('pet:drag-start'),
   stopDrag: () => ipcRenderer.send('pet:drag-stop'),
@@ -14,4 +15,5 @@ contextBridge.exposeInMainWorld('petAPI', {
   showContextMenu: () => ipcRenderer.send('pet:context-menu'),
   requestState: () => ipcRenderer.invoke('pet:get-state'),
   loadPack: (id) => ipcRenderer.invoke('pet:load-pack', id),
+  importPackJson: (fileName, rawJson) => ipcRenderer.invoke('pet:import-pack-json', { fileName, rawJson }),
 });

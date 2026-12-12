@@ -1,88 +1,120 @@
-# bot-avatar
+# 鸣潮 2.5D 灵动桌宠 · WuWa Bot Avatar
 
-[English](README.md) | 简体中文
+[English](README.md) | **简体中文**
 
-一个小巧的 Web 组件：把一张平面的角色头像画成「伪 3D」，让它跟着鼠标转头。效果复刻自 Grok / X 对话列表里的 Bot 头像。自带 Rin 的头像，也可以用任何角色做一个自己的。
+一个专为《鸣潮》(Wuthering Waves) 玩家与开发者打造的 **开源跨平台 2.5D 灵动桌宠、在线角色制作工坊与 WebGL 组件引擎**。
 
-> **在线体验：** [**bot-avatar.jaciezyt.com**](https://bot-avatar.jaciezyt.com) · [在线制作头像](https://bot-avatar.jaciezyt.com/#/maker) · [文档](https://bot-avatar.jaciezyt.com/#/docs)
+只需一张正面角色图（或 6 层透明图层），即可驱动具有**立体转头视差、灵动追光瞳孔、悬浮共鸣光环/星蝶、半透明头纱、物理摆动鬓发**的 2.5D 共鸣者桌宠 —— 支持 **Windows 独立无边框桌宠 (`.exe`)**、**Android 手机跨应用桌面悬浮窗 (`.apk`)**，以及 **Web / Vue 3 / React 组件嵌入**，静止时 **0% CPU / GPU 零空转功耗**。
 
-[![Rin and Nadeshiko turning toward the cursor](docs/images/hero.png)](https://bot-avatar.jaciezyt.com)
+---
 
-## 特性
+## ✨ 核心亮点
 
-- `<bot-avatar>` 自定义元素（WebGL），另有轻量的 Vue 3 / React 封装，自带 TypeScript 类型。
-- 只用一张正脸图就能做出 3D 感：分层视差、后脑勺壳、自然下垂的龙须、转头明暗。眼睛先看过去，头随后跟上。
-- 动作（`play('nod')`）和保持的表情（`expression="happy"`）由着色器现画，所有头像都直接可用；也可以自己写关键帧动作。
-- 自带头像制作工具：两张 AI 生成的图进去，一个 `.json` 头像包出来，全程在浏览器里完成。
-- 所有头像共用一个离屏 WebGL 上下文，长列表也没问题；支持 SSR。
+- 🖥️ **Windows 独立无边框桌宠 (`apps/desktop-pet`)**
+  - 原生透明置顶，彻底去除 Win11 DWM 1px 方框边线，不占任务栏；
+  - **全屏跨软件鼠标视线跟随**（鼠标不动时 0 唤醒、0% 功耗）+ **像素级 Alpha 透明点击穿透**（点击空白边缘直穿底层编辑器/浏览器，绝不挡操作）；
+  - **240Hz 原生丝滑拖拽**、`Alt + 滚轮` 无级缩放、`Ctrl + Shift + M` 一键锁定全穿透幽灵模式（打游戏防误触）、`Ctrl + Shift + K` 秒切角色。
+- 📱 **Android 手机跨应用悬浮桌宠 (`apps/mobile-pet`)**
+  - **1.8 MB 超轻量原生 APK**，全面兼容 **Android 8.0 ~ Android 16**（4 字节未压缩对齐 + V1/V2/V3 三重签名）；
+  - 支持 **`SYSTEM_ALERT_WINDOW` 系统级跨应用桌面悬浮窗**：常驻手机桌面、微信、QQ、B站上方，按住拖动、单点互动、**双击直接在桌面秒切下一位共鸣者**；
+  - 主舞台支持 **触控视线跟随 + 摸头手势 + 原生加速度计体感陀螺仪倾斜联动**。
+- ⚡ **鸣潮玩家日常陪伴工具（PC + 手机双端内置）**
+  - **结晶波片实时恢复追踪（`240` 上限，`6 分钟 / 点`）**：一键同步当前体力，零后台耗电实时推算回满时间，满 `180` / `240` 自动跳跃气泡提醒清体力；
+  - **索拉里斯专注番茄钟（25 / 45 分钟）**：学习码字安静陪伴，到点自动应援打气 (`♪`)。
+- 🎨 **全开放 UGC 角色包生态（人人都能做自己的本命角色！）**
+  - 内置 **7 位精修角色**：**守岸人、爱弥斯、清宵、莉莉、达妮娅、女漂泊者、男漂泊者**；
+  - 在线 **Maker 工坊** 一键导出单文件 `.json` 角色包 —— **直接把 `.json` 拖进 Windows 桌宠窗口，或在手机端点击「+ 导入角色包(.json)」**，即可把今汐、长离、椿、珂莱塔、卡提希娅、赞妮等任意角色请上你的桌面！
+- 💎 **6 层 2.5D WebGL 超采样渲染引擎 (`@bot-avatar/core`)**
+  - 6 层立体拓扑：`backExtra`（悬浮星蝶/全息光环/发簪）→ `backShell + back`（3D 后脑球壳与抬头防阴影内收）→ `face + wuwaEye`（双追光灵动瞳）→ `hair`（弹簧物理鬓发）→ `frontExtra`（逐材质半透明星纱/双角/花环）；
+  - 2× 硬件超采样（**4× SSAA**）+ 后脑掠射角亚像素抗锯齿 + 9 种程序化着色器动作（`happy` / `curious` 歪头 / `cheer` 应援 / `surprised` 惊喜 / `doze` 打盹 / `nod` / `shake` / `angry` / `blink`）。
 
-## 安装
+---
 
-```sh
-pnpm add @bot-avatar/vue    # Vue 3
-pnpm add @bot-avatar/react  # React 18 / 19
-pnpm add @bot-avatar/core   # 纯 HTML / Web Component
+## 🚀 快速开始（构建与运行）
+
+环境要求：[Node.js >= 20](https://nodejs.org/) 与 `pnpm`。
+
+```bash
+# 1. 安装依赖
+pnpm install
+
+# 2. 在电脑桌面上直接启动 Windows 桌宠
+pnpm pet
+
+# 3. 打包独立便携版 Windows .exe（输出至 apps/desktop-pet/release/WuWaBotPet-win32-x64/WuWaBotPet.exe）
+pnpm pet:exe
+
+# 4. 打包签名 Android 手机版 .apk（需安装 JDK 17+，输出至 apps/mobile-pet/release/WuWa-Mobile-Pet-v1.1.0.apk）
+pnpm pet:apk
+
+# 5. 启动 Web 在线角色制作工坊与交互工作台 (http://127.0.0.1:5173)
+pnpm dev
 ```
 
-## 用法
+---
 
-Vue 3：
+## 🎮 桌宠操作速查
+
+### Windows 电脑端 (`WuWaBotPet.exe`)
+| 操作 | 效果 |
+| :--- | :--- |
+| **移动鼠标** | 跨任何软件实时 2.5D 转头与眼神跟随（静止时 0% CPU/GPU） |
+| **左键轻点 / 头顶轻抚 3 次** | 触发开心雀跃 (`^ ^`)、歪头疑惑 (`?`)、元气应援 (`♪`)、惊喜、打盹等动作与台词 |
+| **左键按住拖动** | 240Hz 跨屏幕自由摆放，松手自动记忆坐标 |
+| **`Alt + 鼠标滚轮`** | 实时无级缩放桌宠大小（`130px ~ 420px`） |
+| **拖入 `.json` 文件** | 直接导入并切换为自定义角色包（也可在右键菜单批量导入） |
+| **右键角色 / 系统托盘图标** | 切换角色、**⚡ 结晶波片追踪**、**⏱️ 专注番茄钟**、开机自启、退出 |
+| **`Ctrl + Shift + K`** | 全局快捷键：立即切换下一位共鸣者 |
+| **`Ctrl + Shift + M`** | 全局快捷键：开启 / 解除 **锁定全穿透幽灵模式** |
+
+### Android 手机端 (`WuWa-Mobile-Pet-v1.1.0.apk`)
+- **开启桌面悬浮窗**：打开 App 点击右上角 **「开启桌面悬浮窗」**，首次授予「显示在其他应用上层」权限后即可悬浮于任何应用上方；
+- **悬浮窗手势**：**按住拖动**位置 · **单点**触发动作 · **双击**直接在桌面切换下一位角色（通知栏亦支持一键换人与关闭）；
+- **自定义角色管理**：在底部角色栏滑到最右点击 **`+ 导入角色包(.json)`** 即可导入（长按自定义角色标签 0.8 秒可移除）。
+- *微信传包提示*：微信发送 `.apk` 会自动加后缀变为 `.apk.1`，请在手机文件管理中重命名去掉 `.1` 后安装。
+
+---
+
+## 🛠️ 如何制作并分享你自己的《鸣潮》角色包
+
+1. 运行 `pnpm dev` 打开本地工坊（或访问部署好的在线 `/#/maker` 页）；
+2. 复制页面内的 AI 分层提示词，连同角色立绘/头像发给生图模型（如 Gemini Nano Banana），生成正面平涂图与分层图 / SVG；
+3. 拖入制作页自动完成 **去杂边、瞳孔矢量化提取、6 层头型拟合**，微调参数后点击 **导出 `.json`**；
+4. 将生成的 `<角色名>.json`：
+   - **电脑端**：直接用鼠标拖到正在运行的桌宠身上，或右键桌宠 → `切换角色` → `📂 导入自定义角色包 (.json)...`；
+   - **手机端**：传到手机，点击底部 `+ 导入角色包(.json)` 选中即可（桌面悬浮窗也会自动同步！）；
+   - **回馈社区**：欢迎提交 PR 将你精修的共鸣者加入仓库，详见 [CONTRIBUTING.md](CONTRIBUTING.md)！
+
+---
+
+## 📦 作为 Web 组件嵌入你的网站 / 工具箱
+
+如果你在开发《鸣潮》抽卡分析、声骸评分器、Wiki 或个人主页，可直接把 `<bot-avatar>` 嵌入网页：
+
+```bash
+pnpm add @bot-avatar/core @bot-avatar/vue @bot-avatar/react
+```
 
 ```vue
 <script setup>
 import { BotAvatar } from '@bot-avatar/vue'
-import mika from './mika.json' // 用「制作头像」页做出来的头像包
+import shorekeeper from './shorekeeper.json'
 </script>
 
 <template>
-  <BotAvatar :pack="mika" track="page" style="width: 200px" />
+  <BotAvatar :pack="shorekeeper" track="page" eye-style="wuwa" style="width: 220px" />
 </template>
 ```
 
-React：
+完整组件文档见 [`docs/zh/`](docs/zh/getting-started.md)。
 
-```jsx
-import { BotAvatar } from '@bot-avatar/react'
-import mika from './mika.json'
+---
 
-export default () => <BotAvatar pack={mika} track="page" style={{ width: 200 }} />
-```
+## ⚖️ 开源协议与同人二创声明
 
-纯 HTML：
+- **引擎与客户端代码**：基于 **[MIT License](LICENSE)** 开源（涵盖 `packages/*`、`apps/*`、`tools/*`）。
+- **《鸣潮》同人非商用声明**：
+  本项目为《鸣潮》(Wuthering Waves) 玩家用爱发电的**免费开源非商业同人工具**。仓库内置的《鸣潮》相关角色形象设定与名称版权均归属于 **库洛游戏 (Kuro Games / 广州库洛科技有限公司)** 所有；内置 Rin / 抚子演示素材版权归其各自原作者所有。
+  **严禁将本项目内置角色资产或打包产物用于任何收费售卖、商业捆绑或付费引流用途。**
 
-```html
-<script src="bot-avatar.js"></script>
-<bot-avatar pack="my-avatar.json" track="page" style="width: 200px"></bot-avatar>
-```
-
-更多见[快速开始](docs/zh/getting-started.md)。
-
-## 用自己的角色做一个
-
-打开[在线制作头像](https://bot-avatar.jaciezyt.com/#/maker)页（或本地运行 `pnpm dev`），复制里面的两条提示词，在同一个对话里连同角色图片一起发给能画图的 AI（推荐 Gemini）。把得到的两张图拖进页面，点「生成头像」，用滑块微调，然后保存，或者下载 `.json`。如果拆出来的前发有洞，或者龙须多出一截，可以再用可选的第三条提示词让它把前发改色，把这张图放进第三个格子，再生成一次。详细步骤见[制作自己的头像](docs/zh/maker.md)。
-
-## 文档
-
-- [快速开始](docs/zh/getting-started.md)：安装、Vue、React、纯 HTML、尺寸、SSR
-- [API](docs/zh/api.md)：属性、事件、方法、类型
-- [表情和动作](docs/zh/expressions.md)：`play()`、`expression`、自定义动作
-- [制作自己的头像](docs/zh/maker.md)：制作页、提示词、滑块、头像包格式
-- [原理](docs/zh/how-it-works.md)：2.5D 是怎么做的
-- [调参手册](docs/zh/rig.md)：全部 rig 参数
-- [开发指南](docs/zh/development.md)：仓库结构、脚本、检查工具
-- [踩坑记录](docs/zh/pitfalls.md)：遇到过的问题和解决办法
-
-## 开发
-
-```sh
-pnpm install
-pnpm dev        # 打开 http://127.0.0.1:5173
-pnpm build      # 构建到 apps/playground/dist
-pnpm typecheck
-```
-
-## 开源协议
-
-代码基于 [MIT License](LICENSE) 开源。
-
-内置示例角色素材（Rin 与抚子，包括 `packages/core/src/rin-front-texture.js`、`assets/`、`avatars/`、`apps/playground/src/assets/` 和 `docs/images/`）仅作非商业演示，版权归原作者所有，不适用 MIT 协议。
+欢迎每一位漂泊者点亮 **Star ⭐**、分享角色包或提交 PR，一起把更多共鸣者带到大家的桌面上！

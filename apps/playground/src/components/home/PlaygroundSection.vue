@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { AvatarAction, AvatarExpression, AvatarEyeStyle, AvatarTrack } from '@bot-avatar/core';
+import type { AvatarAction, AvatarExpression, AvatarEyeStyle, AvatarPack, AvatarTrack } from '@bot-avatar/core';
+import { AvatarStore } from '@bot-avatar/maker';
 import { BotAvatar } from '@bot-avatar/vue';
 import SectionHeading from '../ui/SectionHeading.vue';
 import SegmentedControl from '../ui/SegmentedControl.vue';
@@ -12,6 +13,7 @@ import AvatarStage, { type StageBackdrop } from '../avatar/AvatarStage.vue';
 import ActionBar from '../avatar/ActionBar.vue';
 import AvatarPicker from './AvatarPicker.vue';
 import { ACTIONS, demoAvatars, EXPRESSIONS } from '../../lib/avatars';
+import { newId, refreshSaved } from '../../lib/saved';
 import { avatarSnippet, type Framework } from '../../lib/snippet';
 import { t } from '../../i18n';
 
@@ -37,12 +39,71 @@ watch(demoAvatars, (list) => {
 });
 
 const el = ref<InstanceType<typeof BotAvatar> | null>(null);
+const importInput = ref<HTMLInputElement | null>(null);
 let clickIdx = 0;
 function onAvatarClick() {
-  const order: AvatarAction[] = ['happy', 'nod', 'shake', 'angry', 'blink'];
+  const order: AvatarAction[] = ['happy', 'curious', 'cheer', 'nod', 'surprised', 'doze', 'shake', 'angry'];
   const act = order[clickIdx % order.length] ?? ACTIONS[0];
   clickIdx++;
   void el.value?.play(act);
+}
+
+async function exportCurrentPack() {
+  const cur = avatar.value;
+  if (!cur) return;
+  let packObj: unknown = null;
+  const rawPack = cur.bind.pack;
+  if (typeof rawPack === 'string') {
+    const res = await fetch(rawPack);
+    packObj = await res.json();
+  } else if (rawPack && typeof rawPack === 'object') {
+    packObj = rawPack;
+  } else if (cur.bind.src) {
+    packObj = {
+      format: 'bot-avatar-pack',
+      version: 1,
+      name: cur.name,
+      rig: (window as unknown as { BotAvatar?: { rigs?: Record<string, unknown> } }).BotAvatar?.rigs?.rin ?? {},
+      layers: {
+        face: cur.bind.src,
+        eyes: cur.bind.eyes,
+        hair: cur.bind.hair,
+        back: cur.bind.back,
+      },
+    };
+  }
+  if (!packObj) return;
+  const blob = new Blob([JSON.stringify(packObj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${cur.id}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function onImportFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const pack = JSON.parse(text) as AvatarPack;
+    if (!pack || !pack.rig || !pack.layers?.face) return;
+    const id = newId();
+    const name = pack.name || file.name.replace(/\.json$/i, '') || 'Custom';
+    await AvatarStore.put({
+      id,
+      name,
+      created: new Date().toISOString(),
+      pack,
+    });
+    await refreshSaved();
+    avatarId.value = id;
+  } catch (err) {
+    console.error(err);
+  }
 }
 
 const expressionOptions = computed(() => EXPRESSIONS.map((e) => ({ value: e, label: t(`common.expression.${e}`) })));
@@ -100,6 +161,16 @@ const code = computed(() =>
           <div class="field">
             <span class="label">{{ t('home.play.avatar') }}</span>
             <AvatarPicker v-model="avatarId" :avatars="demoAvatars" :label="t('home.play.avatar')" />
+            <div class="pack-io">
+              <button type="button" class="preset-pill" @click="exportCurrentPack">
+                ⬇ {{ t('home.play.exportPack') }}
+              </button>
+              <button type="button" class="preset-pill" @click="importInput?.click()">
+                ⬆ {{ t('home.play.importPack') }}
+              </button>
+              <input ref="importInput" type="file" accept=".json,application/json" hidden @change="onImportFile" />
+            </div>
+            <span class="pack-hint">{{ t('home.play.packHint') }}</span>
           </div>
           <div class="row2">
             <div class="field">
@@ -174,6 +245,8 @@ const code = computed(() =>
 }
 .preset-pill:hover { border-color: var(--border-strong); color: var(--text); }
 .preset-pill.on { border-color: var(--brand); background: var(--brand-soft); color: var(--text); }
+.pack-io { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.pack-hint { font-size: 12px; color: var(--text-3); }
 .code { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--border); }
 .note { font-size: 13px; color: var(--text-3); }
 @media (max-width: 900px) {

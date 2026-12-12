@@ -17,7 +17,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 34%, #1a2236 0%, #0d111a 72%);
+      background: radial-gradient(circle at 50% 30%, #1a2236 0%, #0d111a 72%);
       color: #eef4ff;
       font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif;
     }
@@ -26,7 +26,7 @@
       flex-direction: column;
       width: 100%;
       height: 100%;
-      padding: 16px 16px 20px;
+      padding: 14px 14px 16px;
       justify-content: space-between;
     }
     .topbar {
@@ -41,22 +41,22 @@
       gap: 2px;
     }
     .brand-title {
-      font-size: 17px;
+      font-size: 16.5px;
       font-weight: 700;
       letter-spacing: 0.4px;
       color: #f6f9ff;
     }
     .brand-sub {
-      font-size: 11.5px;
+      font-size: 11px;
       color: #8fa3c8;
     }
     .float-btn {
-      padding: 9px 15px;
+      padding: 8px 14px;
       border-radius: 999px;
       border: 1px solid rgba(125, 226, 255, 0.55);
       background: linear-gradient(135deg, rgba(48, 138, 212, 0.42), rgba(112, 224, 255, 0.24));
       color: #e8fbff;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       box-shadow: 0 4px 16px rgba(56, 189, 248, 0.22);
     }
@@ -72,20 +72,24 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      min-height: 260px;
+      min-height: 220px;
     }
     #bubble {
-      margin-bottom: 10px;
-      padding: 7px 16px;
+      margin-bottom: 8px;
+      padding: 6px 15px;
       border-radius: 999px;
-      background: rgba(18, 25, 42, 0.86);
+      background: rgba(18, 25, 42, 0.88);
       border: 1px solid rgba(145, 228, 255, 0.36);
       color: #f4f9ff;
-      font-size: 13px;
+      font-size: 12.5px;
       opacity: 0;
       transform: translateY(6px);
       transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
+      max-width: 92%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     #bubble.visible {
       opacity: 1;
@@ -93,33 +97,27 @@
     }
     bot-avatar#pet {
       display: block;
-      width: 240px;
+      width: 228px;
       touch-action: none;
     }
     .hint {
-      margin-top: 14px;
-      font-size: 12px;
+      margin-top: 10px;
+      font-size: 11.5px;
       color: #7d91b5;
       text-align: center;
     }
     .panel {
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      background: rgba(18, 24, 38, 0.78);
-      border: 1px solid rgba(118, 148, 198, 0.22);
-      border-radius: 20px;
-      padding: 14px;
-    }
-    .row-between {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       gap: 10px;
+      background: rgba(18, 24, 38, 0.82);
+      border: 1px solid rgba(118, 148, 198, 0.22);
+      border-radius: 18px;
+      padding: 12px;
     }
     .chips {
       display: flex;
-      gap: 8px;
+      gap: 7px;
       overflow-x: auto;
       padding-bottom: 2px;
       scrollbar-width: none;
@@ -129,12 +127,12 @@
     }
     .chip {
       flex: 0 0 auto;
-      padding: 7px 13px;
+      padding: 6px 12px;
       border-radius: 999px;
       border: 1px solid rgba(132, 158, 204, 0.26);
       background: rgba(28, 36, 56, 0.72);
       color: #cbd9f2;
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 500;
     }
     .chip.active {
@@ -142,11 +140,52 @@
       background: rgba(62, 152, 226, 0.34);
       color: #ffffff;
     }
+    .chip.import-chip {
+      border-style: dashed;
+      border-color: rgba(125, 226, 255, 0.52);
+      color: #9be8ff;
+    }
+    .wp-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 12px;
+      background: rgba(12, 17, 28, 0.62);
+      border: 1px solid rgba(110, 196, 255, 0.18);
+      font-size: 11.5px;
+    }
+    .wp-info {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .wp-val {
+      color: #e6f7ff;
+      font-weight: 650;
+    }
+    .wp-eta {
+      color: #849bc0;
+      font-size: 10.5px;
+    }
+    .wp-btns {
+      display: flex;
+      gap: 5px;
+    }
+    .mini-btn {
+      padding: 4px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(130, 165, 220, 0.28);
+      background: rgba(34, 46, 72, 0.72);
+      color: #dce9ff;
+      font-size: 11px;
+    }
     .slider-row {
       display: flex;
       align-items: center;
       gap: 10px;
-      font-size: 12px;
+      font-size: 11.5px;
       color: #9cb0d4;
     }
     input[type="range"] {
@@ -159,8 +198,8 @@
   <div class="app">
     <div class="topbar">
       <div class="brand">
-        <div class="brand-title">鸣潮 · 2.5D 手机桌宠</div>
-        <div class="brand-sub" id="subStatus">手指滑动追踪视线 · 点击/摸头互动</div>
+        <div class="brand-title">鸣潮 · 2.5D 开源桌宠 v1.1</div>
+        <div class="brand-sub">触控/陀螺仪视线跟随 · 支持导入社区 .json 角色包</div>
       </div>
       <button class="float-btn" id="btnFloat">开启桌面悬浮窗</button>
     </div>
@@ -168,23 +207,42 @@
     <div class="stage-wrap" id="touchZone">
       <div id="bubble">今天也打起精神出发吧~ ♪</div>
       <bot-avatar id="pet" blink="auto"></bot-avatar>
-      <div class="hint">单点触发动作 · 头顶左右轻抚摸头 · 悬浮窗支持跨应用常驻桌面</div>
+      <div class="hint">单点互动 · 头顶轻抚摸头 · 双击桌面悬浮窗可秒切角色</div>
     </div>
 
     <div class="panel">
       <div class="chips" id="charList"></div>
+      <input type="file" id="packFileInput" accept=".json,application/json" hidden />
 
       <div class="chips">
         <button class="chip" data-clip="happy">开心 (^ ^)</button>
+        <button class="chip" data-clip="curious">歪头 (?)</button>
+        <button class="chip" data-clip="cheer">应援 (♪)</button>
+        <button class="chip" data-clip="surprised">惊喜 (!)</button>
+        <button class="chip" data-clip="doze">打盹 (zzZ)</button>
         <button class="chip" data-clip="nod">点头</button>
-        <button class="chip" data-clip="blink2">眨眼</button>
         <button class="chip" data-clip="shake">摇头</button>
-        <button class="chip" data-clip="angry">鼓脸生气</button>
-        <button class="chip" id="btnGyro">体感陀螺仪: 关</button>
+        <button class="chip" data-clip="angry">鼓脸</button>
+        <button class="chip" id="btnGyro">陀螺仪: 关</button>
+        <button class="chip" id="btnPomo">⏱ 25m专注</button>
+      </div>
+
+      <div class="wp-bar">
+        <div class="wp-info">
+          <span class="wp-val" id="wpVal">⚡ 结晶波片: 未同步</span>
+          <span class="wp-eta" id="wpEta">点击右侧当前波片即可自动按 6分钟/点 实时推算</span>
+        </div>
+        <div class="wp-btns">
+          <button class="mini-btn" data-wp="0">清零</button>
+          <button class="mini-btn" data-wp="60">60</button>
+          <button class="mini-btn" data-wp="120">120</button>
+          <button class="mini-btn" data-wp="180">180</button>
+          <button class="mini-btn" id="wpPlus">+20</button>
+        </div>
       </div>
 
       <div class="slider-row">
-        <span>悬浮窗大小</span>
+        <span>悬浮窗尺寸</span>
         <input type="range" id="sizeRange" min="110" max="230" value="150" />
         <span id="sizeVal">150dp</span>
       </div>
@@ -194,7 +252,7 @@
   <script src="vendor/bot-avatar.js"></script>
   <script>
     (() => {
-      const CHARACTERS = [
+      const BUILTINS = [
         { id: 'aemeath', name: '爱弥斯', greet: '今天也打起精神出发吧~ ♪' },
         { id: 'qingxiao', name: '清宵', greet: '流云随风，心境澄明。' },
         { id: 'shorekeeper', name: '守岸人', greet: '我会一直在这里守望你。' },
@@ -207,15 +265,21 @@
       const pet = document.getElementById('pet');
       const bubble = document.getElementById('bubble');
       const charList = document.getElementById('charList');
+      const packFileInput = document.getElementById('packFileInput');
       const btnFloat = document.getElementById('btnFloat');
       const btnGyro = document.getElementById('btnGyro');
+      const btnPomo = document.getElementById('btnPomo');
       const sizeRange = document.getElementById('sizeRange');
       const sizeVal = document.getElementById('sizeVal');
       const touchZone = document.getElementById('touchZone');
+      const wpVal = document.getElementById('wpVal');
+      const wpEta = document.getElementById('wpEta');
+      const wpPlus = document.getElementById('wpPlus');
 
       pet.unbindTracking?.();
 
       const loaded = new Set();
+      let customChars = [];
       let activeId = localStorage.getItem('wuwa_mobile_char') || 'aemeath';
       let floatSizeDp = Number(localStorage.getItem('wuwa_mobile_size') || 150);
       let gyroOn = false;
@@ -223,6 +287,20 @@
 
       sizeRange.value = String(floatSizeDp);
       sizeVal.textContent = floatSizeDp + 'dp';
+
+      function refreshCustomChars() {
+        try {
+          if (window.AndroidPet?.listCustomPacks) {
+            customChars = JSON.parse(window.AndroidPet.listCustomPacks() || '[]');
+          }
+        } catch {
+          customChars = [];
+        }
+      }
+
+      function allChars() {
+        return [...BUILTINS, ...customChars];
+      }
 
       function toast(msg, ms = 2400) {
         if (!msg) return;
@@ -233,6 +311,8 @@
       }
 
       async function loadCharacter(id) {
+        refreshCustomChars();
+        if (!allChars().some((c) => c.id === id)) id = 'aemeath';
         if (!loaded.has(id)) {
           let pack = null;
           if (window.AndroidPet?.loadPack) {
@@ -250,8 +330,8 @@
         localStorage.setItem('wuwa_mobile_char', id);
         pet.setAttribute('rig', id);
         renderCharChips();
-        const meta = CHARACTERS.find((c) => c.id === id);
-        if (meta) toast(meta.greet);
+        const meta = allChars().find((c) => c.id === id);
+        if (meta) toast(meta.greet || `${meta.name} 登场~`);
 
         if (window.AndroidPet?.isFloatingRunning?.()) {
           window.AndroidPet.startFloatingPet(activeId, floatSizeDp, false);
@@ -260,14 +340,81 @@
 
       function renderCharChips() {
         charList.innerHTML = '';
-        for (const c of CHARACTERS) {
+        for (const c of allChars()) {
           const btn = document.createElement('button');
           btn.className = 'chip' + (c.id === activeId ? ' active' : '');
           btn.textContent = c.name;
           btn.onclick = () => loadCharacter(c.id);
+          if (c.id.startsWith('custom-')) {
+            let pressTimer = 0;
+            btn.addEventListener('pointerdown', () => {
+              pressTimer = setTimeout(() => {
+                if (window.AndroidPet?.deleteCustomPack?.(c.id)) {
+                  loaded.delete(c.id);
+                  toast(`已移除 ${c.name}`);
+                  loadCharacter('aemeath');
+                }
+              }, 750);
+            });
+            const clearPress = () => clearTimeout(pressTimer);
+            btn.addEventListener('pointerup', clearPress);
+            btn.addEventListener('pointercancel', clearPress);
+          }
           charList.appendChild(btn);
         }
+
+        const addBtn = document.createElement('button');
+        addBtn.className = 'chip import-chip';
+        addBtn.textContent = '+ 导入角色包(.json)';
+        addBtn.onclick = () => {
+          if (window.AndroidPet?.openPackPicker) {
+            window.AndroidPet.openPackPicker();
+          } else {
+            packFileInput.click();
+          }
+        };
+        charList.appendChild(addBtn);
       }
+
+      packFileInput.addEventListener('change', async () => {
+        const f = packFileInput.files?.[0];
+        packFileInput.value = '';
+        if (!f) return;
+        try {
+          const raw = await f.text();
+          if (window.AndroidPet?.saveCustomPack) {
+            const id = window.AndroidPet.saveCustomPack(f.name, raw);
+            if (id) {
+              loaded.delete(id);
+              await loadCharacter(id);
+              pet.play?.('cheer');
+            }
+          } else {
+            const pack = JSON.parse(raw);
+            if (pack?.rig && pack?.layers?.face) {
+              const id = 'custom-' + f.name.replace(/\.json$/i, '');
+              window.BotAvatar.define(id, pack);
+              loaded.add(id);
+              customChars.push({ id, name: '★ ' + (pack.name || id) });
+              await loadCharacter(id);
+              pet.play?.('cheer');
+            }
+          }
+        } catch {
+          toast('角色包格式无效');
+        }
+      });
+
+      window.__onCustomPackImported = (id) => {
+        loaded.delete(id);
+        loadCharacter(id);
+        pet.play?.('cheer');
+        toast('自定义角色导入成功！(长按标签可移除)');
+      };
+
+      window.__onPackImportError = () => {
+        toast('导入失败：请选择有效的 BotAvatar .json 角色包');
+      };
 
       for (const btn of document.querySelectorAll('[data-clip]')) {
         btn.addEventListener('click', () => {
@@ -278,11 +425,94 @@
       btnGyro.addEventListener('click', () => {
         gyroOn = !gyroOn;
         btnGyro.classList.toggle('active', gyroOn);
-        btnGyro.textContent = '体感陀螺仪: ' + (gyroOn ? '开' : '关');
+        btnGyro.textContent = '陀螺仪: ' + (gyroOn ? '开' : '关');
         window.AndroidPet?.setGyro?.(gyroOn);
         if (!gyroOn) pet.rest?.();
         toast(gyroOn ? '已开启手机倾斜体感视线跟随' : '已切换为触控视线跟随', 2000);
       });
+
+      // 25-minute Pomodoro Focus Companion
+      let pomoEnd = 0;
+      let pomoInterval = 0;
+      btnPomo.addEventListener('click', () => {
+        if (pomoEnd > Date.now()) {
+          pomoEnd = 0;
+          clearInterval(pomoInterval);
+          btnPomo.classList.remove('active');
+          btnPomo.textContent = '⏱ 25m专注';
+          toast('已停止专注计时');
+          return;
+        }
+        pomoEnd = Date.now() + 25 * 60 * 1000;
+        btnPomo.classList.add('active');
+        pet.play?.('nod');
+        toast('开启 25 分钟专注陪伴，我会安静陪着你~');
+        const tick = () => {
+          const rem = Math.max(0, Math.ceil((pomoEnd - Date.now()) / 1000));
+          if (rem <= 0) {
+            pomoEnd = 0;
+            clearInterval(pomoInterval);
+            btnPomo.classList.remove('active');
+            btnPomo.textContent = '⏱ 25m专注';
+            pet.play?.('cheer');
+            toast('25 分钟专注达成！辛苦啦漂泊者~ ♪', 3400);
+            return;
+          }
+          const m = String(Math.floor(rem / 60)).padStart(2, '0');
+          const s = String(rem % 60).padStart(2, '0');
+          btnPomo.textContent = `⏱ ${m}:${s}`;
+        };
+        tick();
+        pomoInterval = setInterval(tick, 1000);
+      });
+
+      // Waveplate (结晶波片 240 cap, 6 min/pt) live tracker
+      const WP_MAX = 240;
+      const WP_MS = 6 * 60 * 1000;
+      function getWaveplateState() {
+        const base = Number(localStorage.getItem('wuwa_wp_base') || 0);
+        const at = Number(localStorage.getItem('wuwa_wp_at') || 0);
+        if (!at) return null;
+        const elapsed = Math.max(0, Date.now() - at);
+        const cur = Math.min(WP_MAX, Math.max(0, base + Math.floor(elapsed / WP_MS)));
+        const remMs = cur >= WP_MAX ? 0 : Math.max(0, (WP_MAX - base) * WP_MS - elapsed);
+        return { cur, remMs };
+      }
+
+      function renderWaveplates() {
+        const st = getWaveplateState();
+        if (!st) return;
+        wpVal.textContent = `⚡ 结晶波片: ${st.cur} / 240`;
+        if (st.cur >= WP_MAX) {
+          wpEta.textContent = '已回满 240/240，记得上线清体力哦！';
+        } else {
+          const h = Math.floor(st.remMs / 3600000);
+          const m = Math.ceil((st.remMs % 3600000) / 60000);
+          const fullAt = new Date(Date.now() + st.remMs);
+          const hh = String(fullAt.getHours()).padStart(2, '0');
+          const mm = String(fullAt.getMinutes()).padStart(2, '0');
+          wpEta.textContent = `距离回满还剩 ${h}小时${m}分 (预计 ${hh}:${mm} 满)`;
+        }
+      }
+
+      function syncWaveplates(v) {
+        const clamped = Math.max(0, Math.min(WP_MAX, Math.round(v)));
+        localStorage.setItem('wuwa_wp_base', String(clamped));
+        localStorage.setItem('wuwa_wp_at', String(Date.now()));
+        renderWaveplates();
+        pet.play?.('nod');
+        toast(`结晶波片已同步为 ${clamped} / 240`);
+      }
+
+      for (const b of document.querySelectorAll('[data-wp]')) {
+        b.addEventListener('click', () => syncWaveplates(Number(b.getAttribute('data-wp'))));
+      }
+      wpPlus.addEventListener('click', () => {
+        const cur = getWaveplateState()?.cur ?? 0;
+        syncWaveplates((cur + 20) % 260);
+      });
+      setInterval(renderWaveplates, 30000);
+      renderWaveplates();
 
       window.__onNativeTilt = (gx, gy) => {
         if (!gyroOn) return;
@@ -298,7 +528,10 @@
         btnFloat.textContent = running ? '关闭桌面悬浮窗' : '开启桌面悬浮窗';
       }
 
-      window.__onHostResume = refreshFloatButton;
+      window.__onHostResume = () => {
+        refreshFloatButton();
+        renderWaveplates();
+      };
 
       btnFloat.addEventListener('click', () => {
         if (!window.AndroidPet) {
@@ -335,7 +568,7 @@
       let patFlips = 0;
       let lastPatX = null;
       let lastPatDir = 0;
-      const CLIPS = ['happy', 'nod', 'blink2', 'shake', 'angry'];
+      const CLIPS = ['happy', 'curious', 'cheer', 'nod', 'surprised', 'doze', 'shake', 'angry'];
       let clipIdx = 0;
 
       touchZone.addEventListener('pointerdown', (e) => {

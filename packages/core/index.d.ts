@@ -8,10 +8,12 @@ export type AvatarEyeStyle = 'wuwa' | 'solid';
 
 /** Extended rig fields for v2 6-layer avatars (backward-compatible with v1 rigs). */
 export interface WuwaRig {
+  supersample?: number;
   backExtraDepth?: number;
   backExtra?: { lag?: number; unlit?: boolean };
   frontExtraDepth?: number;
-  frontExtra?: { mode?: 'veil' | 'crown'; opacity?: number; swingScale?: number; ramp?: [number, number] };
+  frontExtra?: { mode?: 'veil' | 'crown'; opacity?: number; swingScale?: number; ramp?: [number, number]; side?: [number, number] };
+  backShell?: { depth?: number; taper?: [number, number]; uv?: number; minDepth?: number; chinInset?: number; rimFeather?: number; fade?: number; flow?: number };
   extraExtent?: number;
   eyes?: { style?: AvatarEyeStyle; [key: string]: unknown };
   [key: string]: unknown;
@@ -41,10 +43,10 @@ export interface AvatarPack {
 export type AvatarTrack = 'hover' | 'page';
 
 /** Held expressions (the built-in ones; more can be added to BotAvatar.expressions). */
-export type AvatarExpression = 'neutral' | 'happy' | 'angry';
+export type AvatarExpression = 'neutral' | 'happy' | 'angry' | 'sleepy';
 
 /** Built-in actions for el.play() (more can be added to BotAvatar.clips). */
-export type AvatarAction = 'blink' | 'nod' | 'shake' | 'happy' | 'angry';
+export type AvatarAction = 'blink' | 'blink2' | 'nod' | 'shake' | 'happy' | 'angry' | 'curious' | 'doze' | 'surprised' | 'cheer';
 
 /**
  * What a clip animates. Eyes (absolute): lid 1 open → 0 closed, bend 0 → 1 (closed line → ^),

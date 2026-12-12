@@ -20,8 +20,8 @@ const en: Messages = {
     copy: 'Copy',
     copied: 'Copied',
     actions: 'Actions',
-    action: { blink: 'Blink', nod: 'Nod', shake: 'Shake', happy: 'Happy', angry: 'Angry' },
-    expression: { neutral: 'Neutral', happy: 'Happy', angry: 'Angry' },
+    action: { blink: 'Blink', blink2: 'Double blink', nod: 'Nod', shake: 'Shake', happy: 'Happy', angry: 'Angry', curious: 'Tilt', surprised: 'Perk', cheer: 'Cheer', doze: 'Doze' },
+    expression: { neutral: 'Neutral', happy: 'Happy', angry: 'Angry', sleepy: 'Sleepy' },
   },
   home: {
     hero: {
@@ -49,6 +49,9 @@ const en: Messages = {
       eyeStyles: { wuwa: 'WuWa Dynamic', solid: 'Minimal Solid' },
       clickHint: 'Click the avatar to trigger an interactive action',
       hoverHint: 'It only looks over while the pointer is inside this box',
+      exportPack: 'Export Pack (.json)',
+      importPack: 'Import Pack (.json)',
+      packHint: 'Exported .json packs can be loaded directly into the Windows Desktop Pet (.exe) or Android Mobile Pet (.apk)',
       note: '<code>myAvatar</code> is a .json pack exported from the Maker. Actions are played through the component ref with <code>play()</code>',
     },
     wuwa: {

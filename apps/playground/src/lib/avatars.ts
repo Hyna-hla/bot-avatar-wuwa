@@ -50,5 +50,5 @@ export const demoAvatars = computed<DemoAvatar[]>(() => [
   ...saved.value.map((r) => ({ id: r.id, name: r.name, bind: { pack: r.pack } })),
 ]);
 
-export const ACTIONS: AvatarAction[] = ['blink', 'nod', 'shake', 'happy', 'angry'];
-export const EXPRESSIONS: AvatarExpression[] = ['neutral', 'happy', 'angry'];
+export const ACTIONS: AvatarAction[] = ['blink', 'nod', 'shake', 'happy', 'angry', 'curious', 'surprised', 'cheer', 'doze'];
+export const EXPRESSIONS: AvatarExpression[] = ['neutral', 'happy', 'angry', 'sleepy'];

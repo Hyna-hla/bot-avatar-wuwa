@@ -1,88 +1,88 @@
-# bot-avatar
+# WuWa 2.5D Resonator Pet · `bot-avatar-wuwa`
 
-English | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
-A small web component that draws a flat character head and makes it turn toward your cursor, as if it were 3D. It is a re-creation of the head-turning bot avatar in the Grok / X chat list. It ships with a built-in avatar (Rin), and you can make one from any character of your own.
+An open-source, cross-platform **2.5D Wuthering Waves Desktop & Mobile Pet, Browser Character Maker, and WebGL Component Engine** built for Rovers and developers.
 
-> **Live Demo:** [**bot-avatar.jaciezyt.com**](https://bot-avatar.jaciezyt.com) · [Avatar Maker](https://bot-avatar.jaciezyt.com/#/maker) · [Docs](https://bot-avatar.jaciezyt.com/#/docs)
+Turn a single front-facing chibi portrait (or 6 transparent layers) into an expressive 2.5D Resonator pet with **3D head-turn parallax, dynamic dual-catchlight eyes, floating astral halos/butterflies, translucent veils, and spring-physics side locks** — running natively as a **borderless Windows Desktop Pet (`.exe`)**, an **Android System Floating Overlay Pet (`.apk`)**, or a **Vue 3 / React / Web Component**, with **0.0% CPU & GPU usage when idle**.
 
-[![Rin and Nadeshiko turning toward the cursor](docs/images/hero.png)](https://bot-avatar.jaciezyt.com)
+---
 
-## Features
+## ✨ Key Features
 
-- A `<bot-avatar>` custom element (WebGL), plus thin Vue 3 and React wrappers with TypeScript types.
-- Fake 3D from a single front-facing drawing: layered parallax, a back-of-the-head shell, hanging side locks, turn shading. Eyes lead, the head follows.
-- Actions (`play('nod')`) and held expressions (`expression="happy"`), drawn by the shader, so every avatar gets them for free. Custom keyframed clips are supported.
-- An avatar maker: two AI-generated pictures in, one `.json` avatar pack out, all in the browser.
-- Every avatar shares one offscreen WebGL context, so long lists are fine. Works with SSR.
+- 🖥️ **Windows Borderless Desktop Pet (`apps/desktop-pet`)**
+  - True frameless transparent always-on-top window (strips Windows 11 DWM 1px border frame automatically);
+  - **Global cross-app cursor gaze tracking** (0 wakeups & 0% CPU/GPU when your mouse is still) + **pixel-accurate Alpha click-through** (transparent margins pass clicks straight through to VS Code / browsers / games);
+  - **240Hz ultra-smooth native dragging**, `Alt + Wheel` continuous resizing, `Ctrl + Shift + M` Ghost Click-Through Lock, and `Ctrl + Shift + K` instant Resonator cycling.
+- 📱 **Android Mobile & System Floating Overlay Pet (`apps/mobile-pet`)**
+  - **1.8 MB ultra-lean native APK** compatible with **Android 8.0 through Android 16** (strict 4-byte uncompressed `resources.arsc` / `classes.dex` alignment + APK Signature Scheme V1/V2/V3);
+  - **`SYSTEM_ALERT_WINDOW` Cross-App Floating Pet**: floats right over your Android Home Screen, chat apps, or browser — drag freely, tap to react, **double-tap on the home screen to switch Resonators**;
+  - Interactive app stage with **touch gaze tracking, head-pat gesture, and native accelerometer tilt tracking**.
+- ⚡ **Daily Rover Companion Tools (PC & Android)**
+  - **Live Waveplate Stamina Tracker (`240` cap, `6 min / pt`)**: 1-click sync, zero-CPU wall-clock recovery calculation, and automatic `180` / `240` cap reminders with character animations;
+  - **Solaris Pomodoro Focus Companion (`25 / 45 min`)**: quiet study/work accompaniment with completion cheers (`♪`).
+- 🎨 **Open UGC `.json` Character Pack Ecosystem**
+  - Ships with **7 polished Resonators**: **Shorekeeper, Aemeath, Qingxiao, Lily, Denia, Rover (Female), and Rover (Male)**;
+  - Build any character (Jinhsi, Changli, Camellya, Carlotta, Cartethyia, Zani, etc.) in the browser **Maker** and export a single `.json` pack — **drag-and-drop `.json` straight onto the Windows pet** or tap **`+ Import Pack (.json)`** on Android!
+- 💎 **6-Layer 2.5D WebGL 4× SSAA Engine (`@bot-avatar/core`)**
+  - 6-stage depth pipeline (`backExtra` → `backShell + back` with look-up chin-shadow culling → `face + wuwaEye` → `hair` → `frontExtra`) with 2× supersampling (**4× SSAA**) and analytical horizon rim anti-aliasing;
+  - 9 procedural shader clips (`happy`, `curious` head-tilt, `cheer`, `surprised`, `doze`, `nod`, `shake`, `angry`, `blink`) and 4 held expressions (`neutral`, `happy`, `angry`, `sleepy`).
 
-## Install
+---
 
-```sh
-pnpm add @bot-avatar/vue    # Vue 3
-pnpm add @bot-avatar/react  # React 18 / 19
-pnpm add @bot-avatar/core   # plain HTML / Web Component
+## 🚀 Quick Start
+
+Requires [Node.js >= 20](https://nodejs.org/) and `pnpm`.
+
+```bash
+# 1. Install workspace dependencies
+pnpm install
+
+# 2. Launch the Windows Desktop Pet immediately on your screen
+pnpm pet
+
+# 3. Package standalone portable Windows .exe (apps/desktop-pet/release/WuWaBotPet-win32-x64/WuWaBotPet.exe)
+pnpm pet:exe
+
+# 4. Build & verify signed Android .apk (requires JDK 17+; outputs apps/mobile-pet/release/WuWa-Mobile-Pet-v1.1.0.apk)
+pnpm pet:apk
+
+# 5. Start the Web Playground & Online Character Maker (http://127.0.0.1:5173)
+pnpm dev
+
+# 6. Run the full 32-test automated WebGL + QA suite
+pnpm test
 ```
 
-## Usage
+---
 
-Vue 3:
+## 📦 Embed `<bot-avatar>` in Web Apps (Vue / React / HTML)
+
+Building a Wuthering Waves Convene tracker, Echo scorer, Wiki, or personal site? Embed any `.json` character pack in 3 lines:
 
 ```vue
 <script setup>
 import { BotAvatar } from '@bot-avatar/vue'
-import mika from './mika.json' // a pack made with the maker
+import shorekeeper from './shorekeeper.json'
 </script>
 
 <template>
-  <BotAvatar :pack="mika" track="page" style="width: 200px" />
+  <BotAvatar :pack="shorekeeper" track="page" eye-style="wuwa" style="width: 220px" />
 </template>
 ```
 
-React:
+Full component documentation is available in [`docs/en/`](docs/en/getting-started.md).
 
-```jsx
-import { BotAvatar } from '@bot-avatar/react'
-import mika from './mika.json'
+---
 
-export default () => <BotAvatar pack={mika} track="page" style={{ width: 200 }} />
-```
+## 🤝 Contributing New Resonators
 
-Plain HTML:
+We welcome community character packs, bug fixes, and feature PRs! See [CONTRIBUTING.md](CONTRIBUTING.md) for the character creation & automated 9-grid WebGL QA workflow.
 
-```html
-<script src="bot-avatar.js"></script>
-<bot-avatar pack="my-avatar.json" track="page" style="width: 200px"></bot-avatar>
-```
+---
 
-More in [Getting started](docs/en/getting-started.md).
+## ⚖️ License & Fan-Work Disclaimer
 
-## Make your own avatar
-
-Open the [online Maker](https://bot-avatar.jaciezyt.com/#/maker) (or run `pnpm dev` locally), and copy the two prompts. Give them, in one chat, to an image model (Gemini works well) together with a picture of your character. Drop the two resulting pictures into the page, click Build avatar, tweak the sliders, then save the avatar or download the `.json`. If the split bangs come out with holes, or a lock longer than drawn, an optional third prompt has the model recolor the front hair; put that picture into the third box and build again. Details are in [Making your own avatar](docs/en/maker.md).
-
-## Documentation
-
-- [Getting started](docs/en/getting-started.md): install, Vue, React, plain HTML, sizing, SSR
-- [API](docs/en/api.md): attributes, events, methods, types
-- [Expressions and actions](docs/en/expressions.md): `play()`, `expression`, custom clips
-- [Making your own avatar](docs/en/maker.md): the maker, prompts, sliders, pack format
-- [How it works](docs/en/how-it-works.md): the 2.5D approach
-- [Rig reference](docs/en/rig.md): every tuning parameter
-- [Development](docs/en/development.md): repo layout, scripts, tools
-- [Pitfalls and lessons](docs/en/pitfalls.md): what went wrong and how it was fixed
-
-## Development
-
-```sh
-pnpm install
-pnpm dev        # playground at http://127.0.0.1:5173
-pnpm build      # static site in apps/playground/dist
-pnpm typecheck
-```
-
-## License
-
-Code is licensed under the [MIT License](LICENSE).
-
-Demo character assets (Rin and Nadeshiko, including `packages/core/src/rin-front-texture.js`, `assets/`, `avatars/`, `apps/playground/src/assets/`, and `docs/images/`) are for non-commercial demonstration only and remain the property of their respective copyright holders.
+- **Source Code**: Licensed under the **[MIT License](LICENSE)** (`packages/*`, `apps/*`, `tools/*`).
+- **Non-Commercial Fan-Work Notice**:
+  This is a free, non-commercial open-source fan project created for Wuthering Waves players. All Wuthering Waves character designs and names are the intellectual property of **Kuro Games (Guangzhou Kuro Technology Co., Ltd.)**. Built-in Rin / Nadeshiko demo assets belong to their respective copyright holders. **Commercial sale or paid redistribution of character assets or prebuilt packages is strictly prohibited.**

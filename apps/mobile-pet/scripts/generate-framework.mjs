@@ -109,6 +109,7 @@ public class Handler {
     'android/net/Uri.java': `package android.net;
 public abstract class Uri {
     public static Uri parse(String uriString) { return null; }
+    public String getLastPathSegment() { return null; }
 }`,
     'android/util/DisplayMetrics.java': `package android.util;
 public class DisplayMetrics {
@@ -140,16 +141,29 @@ import android.util.DisplayMetrics;
 public class Resources {
     public DisplayMetrics getDisplayMetrics() { return null; }
 }`,
+    'android/content/ContentResolver.java': `package android.content;
+import android.net.Uri;
+import java.io.FileNotFoundException;
+import java.io.InputStream;
+public abstract class ContentResolver {
+    public final InputStream openInputStream(Uri uri) throws FileNotFoundException { return null; }
+}`,
     'android/content/Intent.java': `package android.content;
 import android.net.Uri;
 public class Intent {
+    public static final String ACTION_OPEN_DOCUMENT = "android.intent.action.OPEN_DOCUMENT";
+    public static final String CATEGORY_OPENABLE = "android.intent.category.OPENABLE";
     public static final int FLAG_ACTIVITY_NEW_TASK = 0x10000000;
     public Intent() {}
+    public Intent(String action) {}
     public Intent(Context packageContext, Class<?> cls) {}
     public Intent(String action, Uri uri) {}
     public Intent setAction(String action) { return this; }
     public String getAction() { return null; }
+    public Intent setType(String type) { return this; }
+    public Intent addCategory(String category) { return this; }
     public Intent addFlags(int flags) { return this; }
+    public Uri getData() { return null; }
     public Intent putExtra(String name, String value) { return this; }
     public Intent putExtra(String name, int value) { return this; }
     public boolean hasExtra(String name) { return false; }
@@ -159,6 +173,7 @@ public class Intent {
     'android/content/Context.java': `package android.content;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
+import java.io.File;
 public abstract class Context {
     public static final String WINDOW_SERVICE = "window";
     public static final String NOTIFICATION_SERVICE = "notification";
@@ -166,6 +181,8 @@ public abstract class Context {
     public Object getSystemService(String name) { return null; }
     public AssetManager getAssets() { return null; }
     public Resources getResources() { return null; }
+    public ContentResolver getContentResolver() { return null; }
+    public File getFilesDir() { return null; }
     public String getPackageName() { return null; }
     public void startActivity(Intent intent) {}
     public ComponentName startService(Intent service) { return null; }
@@ -380,15 +397,19 @@ public class Notification {
     }
 }`,
     'android/app/Activity.java': `package android.app;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.view.Window;
 public class Activity extends ContextThemeWrapper {
+    public static final int RESULT_OK = -1;
     protected void onCreate(Bundle savedInstanceState) {}
     protected void onResume() {}
     protected void onPause() {}
     protected void onDestroy() {}
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {}
+    public void startActivityForResult(Intent intent, int requestCode) {}
     public final boolean requestWindowFeature(int featureId) { return false; }
     public Window getWindow() { return null; }
     public void setContentView(View view) {}

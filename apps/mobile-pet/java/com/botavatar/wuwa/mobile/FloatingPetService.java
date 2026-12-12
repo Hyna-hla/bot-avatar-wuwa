@@ -129,7 +129,7 @@ public class FloatingPetService extends Service {
                 return START_STICKY;
             }
             if (intent.hasExtra("character")) {
-                currentCharacter = MainActivity.sanitizeId(intent.getStringExtra("character"));
+                currentCharacter = MainActivity.sanitizeAnyId(this, intent.getStringExtra("character"));
             }
             if (intent.hasExtra("sizeDp")) {
                 currentSizeDp = Math.max(100, Math.min(260, intent.getIntExtra("sizeDp", 150)));
@@ -296,18 +296,12 @@ public class FloatingPetService extends Service {
     public final class OverlayBridge {
         @JavascriptInterface
         public String loadPack(String id) {
-            String safe = MainActivity.sanitizeId(id);
-            try (InputStream is = getAssets().open("vendor/avatars/" + safe + ".json");
-                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[16384];
-                int r;
-                while ((r = is.read(buf)) != -1) {
-                    bos.write(buf, 0, r);
-                }
-                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
-            } catch (Exception e) {
-                return "";
-            }
+            return MainActivity.readPackJson(FloatingPetService.this, id);
+        }
+
+        @JavascriptInterface
+        public String listCustomPacks() {
+            return MainActivity.listCustomPacksJson(FloatingPetService.this);
         }
 
         @JavascriptInterface

@@ -19,8 +19,8 @@ const zh = {
     copy: '复制',
     copied: '已复制',
     actions: '动作',
-    action: { blink: '眨眼', nod: '点头', shake: '摇头', happy: '开心', angry: '生气' },
-    expression: { neutral: '平静', happy: '开心', angry: '生气' },
+    action: { blink: '眨眼', blink2: '双眨', nod: '点头', shake: '摇头', happy: '开心', angry: '生气', curious: '歪头', surprised: '惊喜', cheer: '应援', doze: '打盹' },
+    expression: { neutral: '平静', happy: '开心', angry: '生气', sleepy: '困倦' },
   },
   home: {
     hero: {
@@ -48,6 +48,9 @@ const zh = {
       eyeStyles: { wuwa: '鸣潮灵动瞳', solid: '极简纯色瞳' },
       clickHint: '点击角色头像可触发互动动作',
       hoverHint: '鼠标进入这个框时它才会看过来',
+      exportPack: '导出角色包 (.json)',
+      importPack: '导入角色包 (.json)',
+      packHint: '导出的 .json 角色包可直接拖入 Windows 桌宠或导入 Android 手机桌宠使用',
       note: '<code>myAvatar</code> 是用「制作头像」导出的 .json；动作通过组件的 ref 调用 <code>play()</code>',
     },
     wuwa: {

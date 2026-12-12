@@ -1,0 +1,83 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main, master, 'feat/**']
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  verify:
+    name: Typecheck, Build & WebGL QA
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & Build Web Playground
+        run: |
+          pnpm typecheck
+          pnpm build
+
+      - name: Run 32-test WebGL & Pack QA Suite
+        run: pnpm test
+
+  release-packages:
+    name: Build Windows .exe & Signed Android .apk
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download lightweight Android AAPT2, Dalvik-DX & ApkSig
+        shell: pwsh
+        run: |
+          $mini = "$env:LOCALAPPDATA\Android\Sdk\mini-tools"
+          New-Item -ItemType Directory -Force -Path $mini | Out-Null
+          curl.exe -L -sS -o "$mini\aapt2-win.jar" "https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.2.2-10154469/aapt2-8.2.2-10154469-windows.jar"
+          curl.exe -L -sS -o "$mini\apksig.jar" "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.2.2/apksig-8.2.2.jar"
+          curl.exe -L -sS -o "$mini\dalvik-dx.jar" "https://repo1.maven.org/maven2/com/jakewharton/android/repackaged/dalvik-dx/9.0.0_r3/dalvik-dx-9.0.0_r3.jar"
+
+      - name: Build Web Dist, Windows Desktop Pet (.exe) & Android Pet (.apk)
+        shell: pwsh
+        run: |
+          pnpm build
+          pnpm pet:exe
+          pnpm pet:apk
+          Compress-Archive -Path "apps/desktop-pet/release/WuWaBotPet-win32-x64/*" -DestinationPath "apps/desktop-pet/release/WuWa-Windows-Desktop-Pet-${{ github.ref_name }}.zip" -Force
+          Compress-Archive -Path "apps/playground/dist/*" -DestinationPath "apps/playground/WuWa-Web-Workbench-${{ github.ref_name }}.zip" -Force
+
+      - name: Publish GitHub Release Artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            apps/desktop-pet/release/WuWa-Windows-Desktop-Pet-${{ github.ref_name }}.zip
+            apps/mobile-pet/release/*.apk
+            apps/playground/WuWa-Web-Workbench-${{ github.ref_name }}.zip

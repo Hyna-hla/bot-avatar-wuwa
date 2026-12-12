@@ -58,10 +58,17 @@ test('desktop-pet removes Win11 DWM border and uses high-FPS setPosition drag lo
   assert.ok(mainSrc.includes('thickFrame: false') && mainSrc.includes('roundedCorners: false'), 'disables thickFrame & roundedCorners');
   assert.ok(mainSrc.includes('win.setPosition(nx, ny, false)'), 'uses fast Win32 setPosition during high-FPS drag');
   assert.ok(mainSrc.includes('setIgnoreMouseEvents'), 'main.cjs implements transparent click-through');
+  assert.ok(mainSrc.includes('pet:import-pack-json') && preloadSrc.includes('pet:import-pack-json'), 'supports UGC .json pack import');
+  assert.ok(mainSrc.includes('computeWaveplates') && mainSrc.includes('startPomodoro'), 'includes Waveplate tracker & Pomodoro focus timer');
   assert.ok(htmlSrc.includes('<bot-avatar id="pet"'), 'index.html mounts <bot-avatar>');
+
+  const coreSrc = fs.readFileSync(path.join(repoRoot, 'packages/core/src/bot-avatar.js'), 'utf8');
+  for (const clip of ['curious:', 'doze:', 'surprised:', 'cheer:', 'sleepy:']) {
+    assert.ok(coreSrc.includes(clip), `bot-avatar.js includes new procedural clip/expression ${clip}`);
+  }
 });
 
-test('mobile-pet Android APK project wires MainActivity, FloatingPetService overlay, and mobile stage', () => {
+test('mobile-pet Android APK project wires MainActivity, FloatingPetService overlay, UGC pack import, and v1.1.0 alignment', () => {
   const manifest = fs.readFileSync(path.join(mobileRoot, 'AndroidManifest.xml'), 'utf8');
   const mainJava = fs.readFileSync(path.join(mobileRoot, 'java/com/botavatar/wuwa/mobile/MainActivity.java'), 'utf8');
   const svcJava = fs.readFileSync(path.join(mobileRoot, 'java/com/botavatar/wuwa/mobile/FloatingPetService.java'), 'utf8');
@@ -71,11 +78,12 @@ test('mobile-pet Android APK project wires MainActivity, FloatingPetService over
   assert.ok(manifest.includes('SYSTEM_ALERT_WINDOW'), 'manifest declares SYSTEM_ALERT_WINDOW');
   assert.ok(manifest.includes('.FloatingPetService'), 'manifest registers FloatingPetService');
   assert.ok(mainJava.includes('Sensor.TYPE_ACCELEROMETER'), 'MainActivity supports tilt sensor gaze tracking');
+  assert.ok(mainJava.includes('openPackPicker') && mainJava.includes('listCustomPacks'), 'MainActivity supports custom .json pack import');
   assert.ok(svcJava.includes('TYPE_APPLICATION_OVERLAY'), 'FloatingPetService uses TYPE_APPLICATION_OVERLAY');
   assert.ok(indexHtml.includes('<bot-avatar id="pet"'), 'mobile index.html mounts <bot-avatar>');
   assert.ok(overlayHtml.includes('<bot-avatar id="pet"'), 'mobile overlay.html mounts <bot-avatar>');
 
-  const apkPath = path.join(mobileRoot, 'release/WuWa-Mobile-Pet-v1.0.1.apk');
+  const apkPath = path.join(mobileRoot, 'release/WuWa-Mobile-Pet-v1.1.0.apk');
   if (fs.existsSync(apkPath)) {
     const buf = fs.readFileSync(apkPath);
     // ZIP local file header magic PK\x03\x04

@@ -64,7 +64,7 @@
   <script src="vendor/bot-avatar.js"></script>
   <script>
     (() => {
-      const ORDER = ['aemeath', 'qingxiao', 'shorekeeper', 'lily', 'denia', 'rover-female', 'rover-male'];
+      const BUILTIN_ORDER = ['aemeath', 'qingxiao', 'shorekeeper', 'lily', 'denia', 'rover-female', 'rover-male'];
       const NAMES = {
         aemeath: '爱弥斯',
         qingxiao: '清宵',
@@ -74,7 +74,7 @@
         'rover-female': '女漂泊者',
         'rover-male': '男漂泊者',
       };
-      const CLIPS = ['happy', 'nod', 'blink2', 'shake', 'angry'];
+      const CLIPS = ['happy', 'curious', 'cheer', 'nod', 'surprised', 'doze', 'shake', 'angry'];
 
       const pet = document.getElementById('pet');
       const bubble = document.getElementById('bubble');
@@ -85,6 +85,16 @@
       let clipIdx = 0;
       let timer = 0;
 
+      function getOrder() {
+        try {
+          const extras = JSON.parse(window.AndroidOverlay?.listCustomPacks?.() || '[]');
+          for (const c of extras) NAMES[c.id] = c.name;
+          return [...BUILTIN_ORDER, ...extras.map((c) => c.id)];
+        } catch {
+          return BUILTIN_ORDER;
+        }
+      }
+
       function say(text) {
         bubble.textContent = text;
         bubble.classList.add('visible');
@@ -93,7 +103,8 @@
       }
 
       async function setChar(id) {
-        if (!ORDER.includes(id)) id = 'aemeath';
+        const order = getOrder();
+        if (!order.includes(id)) id = 'aemeath';
         if (!loaded.has(id)) {
           const raw = window.AndroidOverlay?.loadPack?.(id);
           if (raw) {
@@ -108,19 +119,22 @@
 
       window.__applyOverlayConfig = (charId, sizeDp) => {
         if (sizeDp) pet.style.width = `${sizeDp}px`;
+        loaded.delete(charId);
         setChar(charId);
       };
 
       window.__tapReact = () => {
         const clip = CLIPS[clipIdx++ % CLIPS.length];
         pet.play?.(clip);
-        if (clip === 'happy') say('哼哼~ ♪');
+        if (clip === 'happy' || clip === 'cheer') say('哼哼~ ♪');
+        else if (clip === 'curious') say('嗯？');
       };
 
       window.__nextCharacter = () => {
-        const next = ORDER[(ORDER.indexOf(currentId) + 1) % ORDER.length];
+        const order = getOrder();
+        const next = order[(order.indexOf(currentId) + 1) % order.length];
         setChar(next);
-        say(NAMES[next] + ' 登场~');
+        say((NAMES[next] || next) + ' 登场~');
       };
 
       window.__onDragGaze = (gx, gy) => {

@@ -51,10 +51,10 @@
       top: 10px;
       left: 50%;
       transform: translateX(-50%) translateY(6px) scale(0.95);
-      max-width: 88%;
+      max-width: 90%;
       padding: 6px 13px;
       border-radius: 999px;
-      background: rgba(16, 20, 32, 0.84);
+      background: rgba(16, 20, 32, 0.86);
       border: 1px solid rgba(140, 226, 255, 0.38);
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
       color: #f4f8ff;
@@ -72,12 +72,36 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0) scale(1);
     }
+    #hud {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(14, 18, 28, 0.82);
+      border: 1px solid rgba(125, 226, 255, 0.32);
+      color: #d9f2ff;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 9;
+    }
+    #hud.visible {
+      display: inline-flex;
+    }
   </style>
 </head>
 <body>
   <div id="stage">
     <div id="bubble"></div>
     <bot-avatar id="pet" blink="auto"></bot-avatar>
+    <div id="hud"></div>
   </div>
 
   <script src="../vendor/bot-avatar.js"></script>
@@ -86,6 +110,7 @@
       const pet = document.getElementById('pet');
       const stage = document.getElementById('stage');
       const bubble = document.getElementById('bubble');
+      const hud = document.getElementById('hud');
       const loadedPacks = new Set();
 
       // Disable built-in DOM pointerleave -> rest() fighting with OS global cursor hook
@@ -100,8 +125,11 @@
 
       const REACTIONS = [
         { clip: 'happy', lines: ['哼哼~ ♪', '今天也很开心！', '收到你的信号啦~'] },
+        { clip: 'curious', lines: ['嗯？怎么啦？', '歪头盯——', '有什么新发现吗？'] },
+        { clip: 'cheer', lines: ['为你加油打气~ ♪', '冲呀漂泊者！', '状态满格！'] },
         { clip: 'nod', lines: ['嗯嗯，我在听。', '明白啦。', '没问题！'] },
-        { clip: 'blink2', lines: ['盯——', '要休息一下吗？', '一直陪着你哦。'] },
+        { clip: 'surprised', lines: ['哇！发现声匣了吗？！', '精神一振！'] },
+        { clip: 'doze', lines: ['呼…差点睡着了…', '唔…我没打瞌睡哦！'] },
         { clip: 'shake', lines: ['唔，不是这样哦~', '摇摇头~'] },
         { clip: 'angry', lines: ['别戳太多下啦！', '哼！(鼓脸)'] },
       ];
@@ -190,6 +218,23 @@
         }
       }
 
+      // Drag-and-drop custom .json character pack onto the desktop pet
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      window.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer?.files?.[0];
+        if (!file || !file.name.toLowerCase().endsWith('.json')) return;
+        try {
+          const text = await file.text();
+          const res = await window.petAPI.importPackJson(file.name, text);
+          if (res?.id) loadedPacks.delete(res.id);
+        } catch (err) {
+          showToast('角色包格式无效', 2200);
+        }
+      });
+
       // Drag vs click handling
       let pointerDownPos = null;
       let didDrag = false;
@@ -275,6 +320,12 @@
         if (!st.followCursor) pet.rest?.();
         await ensureCharacterLoaded(st.character);
         pet.resize?.();
+      });
+
+      window.petAPI.onHud(({ wpText, pomoText }) => {
+        const parts = [wpText, pomoText].filter(Boolean);
+        hud.textContent = parts.join('  ·  ');
+        hud.classList.toggle('visible', parts.length > 0);
       });
 
       window.petAPI.onPlayAction((clip) => {
