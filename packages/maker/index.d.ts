@@ -143,6 +143,25 @@ export interface SvgBuildOptions {
   onProgress?: (message: string) => void;
 }
 
+export interface ChibiMouthlessFeatures {
+  /** Median porcelain skin seed sampled from the mouthless face center. */
+  skinColor: [number, number, number];
+  faceBox: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number };
+  eyesDetected: boolean;
+  eyesMeta: {
+    /** Left eye center in normalized UV. */
+    L: [number, number];
+    /** Right eye center in normalized UV. */
+    R: [number, number];
+    gap: number;
+    w: number;
+    h: number;
+    color: [number, number, number];
+  } | null;
+  /** Face copy with bean-eye holes and tiny specks filled flat with the skin seed (blush kept). */
+  cleanedFaceData: Uint8ClampedArray;
+}
+
 export interface AvatarMakerApi {
   /**
    * Turn picture ① (front view) and picture ② (the same without the front hair) into a pack.
@@ -168,6 +187,24 @@ export interface AvatarMakerApi {
    * Clean outer edge color contamination via Euclidean distance field RGB bleed without altering alpha.
    */
   edtBleed(img: PlanarImage, opts?: EdtBleedOptions): PlanarImage;
+  /**
+   * Mouthless chibi dango-head feature extraction: flood-fills the porcelain face from a center
+   * skin seed, detects the symmetric vertical-oval bean eyes, and returns a cleaned face copy
+   * (eye holes + tiny specks filled with the surrounding skin tone, soft blush preserved).
+   */
+  extractChibiMouthlessFeatures(
+    imgData: { width: number; height: number; data: Uint8ClampedArray | Uint8Array },
+    opts?: { skinTolerance?: number },
+  ): ChibiMouthlessFeatures;
+  /**
+   * Phase 11: high-fidelity pack slimming — re-embeds data:image/png layers as data:image/webp
+   * (face/eyes 0.96, frontExtra 0.92, flat 0.86, others 0.90). Keeps the original PNG whenever
+   * webp encoding is unsupported or not smaller. Fully compatible with 'data:image/' schema checks.
+   */
+  compressPackLayersWebp<T extends { layers: Record<string, string> }>(
+    pack: T,
+    opts?: { faceQuality?: number; eyesQuality?: number; defaultQuality?: number },
+  ): Promise<T>;
   /**
    * Grow front-hair seed ~24px into adjacent matching multi-tone / streaked back hair using nearest-seed Lab ΔE.
    */

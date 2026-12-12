@@ -5,10 +5,17 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -50,6 +57,15 @@ public class FloatingPetService extends Service {
     private float density = 2.75f;
     private int touchSlop = 16;
 
+    // Phase 6：贴边磁吸探头（-1 左贴边, 0 自由悬浮, 1 右贴边）
+    private int dockedSide = 0;
+    // Phase 6：低功耗摇一摇监听 + 息屏自动休眠（锁屏后 0% 传感器与 WebGL 耗电）
+    private SensorManager sensorManager;
+    private Sensor accelSensor;
+    private ShakeListener shakeListener;
+    private BroadcastReceiver screenReceiver;
+    private boolean screenOn = true;
+
     public static boolean isRunning() {
         return running;
     }
@@ -63,6 +79,88 @@ public class FloatingPetService extends Service {
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         startForegroundCompat();
+        setupShakeAndScreenLifecycle();
+    }
+
+    // Phase 6：注册低功耗加速度计摇一摇 + 息屏/亮屏广播，锁屏后彻底停传感与 WebGL。
+    private void setupShakeAndScreenLifecycle() {
+        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorManager != null) {
+            accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            shakeListener = new ShakeListener();
+        }
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                String action = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    screenOn = false;
+                    if (sensorManager != null && shakeListener != null) {
+                        sensorManager.unregisterListener(shakeListener);
+                    }
+                    if (webView != null) webView.onPause();
+                } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                    screenOn = true;
+                    if (webView != null) webView.onResume();
+                    registerShakeIfScreenOn();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(screenReceiver, filter);
+        registerShakeIfScreenOn();
+    }
+
+    private void registerShakeIfScreenOn() {
+        if (screenOn && sensorManager != null && accelSensor != null && shakeListener != null) {
+            sensorManager.registerListener(shakeListener, accelSensor, SensorManager.SENSOR_DELAY_UI);
+        }
+    }
+
+    // 合成线性加速度 > 15.5f 在 900ms 内连续触发 3 次，且距上次触发 > 2500ms → 眩晕联动。
+    private final class ShakeListener implements SensorEventListener {
+        private final float[] gravity = new float[3];
+        private boolean primed = false;
+        private int burstCount = 0;
+        private long burstStartMs = 0L;
+        private long lastFireMs = 0L;
+
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
+            final float alpha = 0.8f;
+            for (int i = 0; i < 3; i++) {
+                gravity[i] = alpha * gravity[i] + (1 - alpha) * event.values[i];
+            }
+            float lx = event.values[0] - gravity[0];
+            float ly = event.values[1] - gravity[1];
+            float lz = event.values[2] - gravity[2];
+            float linear = (float) Math.sqrt(lx * lx + ly * ly + lz * lz);
+            if (!primed) { primed = true; return; }
+            long now = System.currentTimeMillis();
+            if (linear <= 15.5f) return;
+            if (burstCount == 0 || now - burstStartMs > 900L) {
+                burstCount = 1;
+                burstStartMs = now;
+            } else {
+                burstCount++;
+            }
+            if (burstCount >= 3 && now - lastFireMs > 2500L) {
+                lastFireMs = now;
+                burstCount = 0;
+                mainHandler.post(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("window.__shakeDizzy && window.__shakeDizzy();", null);
+                    }
+                });
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
     }
 
     private void startForegroundCompat() {
@@ -264,6 +362,44 @@ public class FloatingPetService extends Service {
                                 webView.evaluateJavascript("window.__onDragEnd && window.__onDragEnd()", null);
                             }
                             dragging = false;
+                            // Phase 6：松手边缘磁吸——拖到屏幕左右边缘外侧时半隐藏并歪头探头偷看
+                            int screenW = getResources().getDisplayMetrics().widthPixels;
+                            int spanPx = dpToPx(currentSizeDp * 1.72f);
+                            int snapMarginPx = dpToPx(28);
+                            int hideOffsetPx = Math.round(spanPx * 0.42f);
+                            if (layoutParams.x < snapMarginPx) {
+                                layoutParams.x = -hideOffsetPx;
+                                dockedSide = -1;
+                                windowManager.updateViewLayout(container, layoutParams);
+                                if (webView != null) {
+                                    webView.evaluateJavascript("window.__setEdgePeek && window.__setEdgePeek(-1);", null);
+                                }
+                            } else if (layoutParams.x + spanPx > screenW - snapMarginPx) {
+                                layoutParams.x = screenW - spanPx + hideOffsetPx;
+                                dockedSide = 1;
+                                windowManager.updateViewLayout(container, layoutParams);
+                                if (webView != null) {
+                                    webView.evaluateJavascript("window.__setEdgePeek && window.__setEdgePeek(1);", null);
+                                }
+                            } else if (dockedSide != 0) {
+                                dockedSide = 0;
+                                if (webView != null) {
+                                    webView.evaluateJavascript("window.__setEdgePeek && window.__setEdgePeek(0);", null);
+                                }
+                            }
+                            return true;
+                        }
+                        // Phase 6：扒边半隐藏时，点一下立刻弹回屏幕内并打招呼
+                        if (dockedSide != 0) {
+                            int screenW = getResources().getDisplayMetrics().widthPixels;
+                            int spanPx = dpToPx(currentSizeDp * 1.72f);
+                            layoutParams.x = (dockedSide == -1) ? dpToPx(8) : (screenW - spanPx - dpToPx(8));
+                            dockedSide = 0;
+                            windowManager.updateViewLayout(container, layoutParams);
+                            if (webView != null) {
+                                webView.evaluateJavascript("window.__setEdgePeek && window.__setEdgePeek(0); window.__tapReact && window.__tapReact();", null);
+                            }
+                            lastTapUpMs = 0L;
                             return true;
                         }
                         long now = System.currentTimeMillis();
@@ -314,6 +450,15 @@ public class FloatingPetService extends Service {
     public void onDestroy() {
         running = false;
         mainHandler.removeCallbacksAndMessages(null);
+        if (sensorManager != null && shakeListener != null) {
+            sensorManager.unregisterListener(shakeListener);
+        }
+        if (screenReceiver != null) {
+            try {
+                unregisterReceiver(screenReceiver);
+            } catch (Exception ignored) {}
+            screenReceiver = null;
+        }
         if (container != null && windowManager != null) {
             try {
                 windowManager.removeView(container);

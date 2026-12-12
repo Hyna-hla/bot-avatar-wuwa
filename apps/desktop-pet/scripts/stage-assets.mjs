@@ -110,4 +110,15 @@ function drawStarIcon(x, y, size) {
 
 fs.writeFileSync(path.join(vendorDir, 'tray-icon.png'), encodeRgbaPng(32, drawStarIcon));
 fs.writeFileSync(path.join(vendorDir, 'app-icon.png'), encodeRgbaPng(256, drawStarIcon));
+
+// 4. Phase 14: 若 playground/dist 已构建，则同步为离线工坊静态资源 vendor/workshop
+//    （不存在则静默跳过，绝不破坏单独跑 desktop-pet.test.mjs 的场景）
+const playgroundDist = path.resolve(repoRoot, 'apps/playground/dist');
+const workshopVendorDir = path.join(vendorDir, 'workshop');
+if (fs.existsSync(path.join(playgroundDist, 'index.html'))) {
+  fs.rmSync(workshopVendorDir, { recursive: true, force: true });
+  fs.cpSync(playgroundDist, workshopVendorDir, { recursive: true });
+  console.log('[desktop-pet] Staged offline workshop (playground/dist -> vendor/workshop)');
+}
+
 console.log(`[desktop-pet] Staged @bot-avatar/core + ${packFiles.length} WuWa packs into vendor/`);

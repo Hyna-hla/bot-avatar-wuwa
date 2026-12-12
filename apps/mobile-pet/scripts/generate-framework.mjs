@@ -152,6 +152,8 @@ public abstract class ContentResolver {
 import android.net.Uri;
 public class Intent {
     public static final String ACTION_OPEN_DOCUMENT = "android.intent.action.OPEN_DOCUMENT";
+    public static final String ACTION_SCREEN_OFF = "android.intent.action.SCREEN_OFF";
+    public static final String ACTION_SCREEN_ON = "android.intent.action.SCREEN_ON";
     public static final String CATEGORY_OPENABLE = "android.intent.category.OPENABLE";
     public static final int FLAG_ACTIVITY_NEW_TASK = 0x10000000;
     public Intent() {}
@@ -188,6 +190,18 @@ public abstract class Context {
     public ComponentName startService(Intent service) { return null; }
     public ComponentName startForegroundService(Intent service) { return null; }
     public boolean stopService(Intent name) { return false; }
+    public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) { return null; }
+    public void unregisterReceiver(BroadcastReceiver receiver) {}
+}`,
+    'android/content/BroadcastReceiver.java': `package android.content;
+public abstract class BroadcastReceiver {
+    public abstract void onReceive(Context context, Intent intent);
+}`,
+    'android/content/IntentFilter.java': `package android.content;
+public class IntentFilter {
+    public IntentFilter() {}
+    public IntentFilter(String action) {}
+    public void addAction(String action) {}
 }`,
     'android/content/ContextWrapper.java': `package android.content;
 public class ContextWrapper extends Context {}`,
@@ -219,6 +233,7 @@ public interface SensorEventListener {
     'android/hardware/SensorManager.java': `package android.hardware;
 public abstract class SensorManager {
     public static final int SENSOR_DELAY_GAME = 1;
+    public static final int SENSOR_DELAY_UI = 2;
     public Sensor getDefaultSensor(int type) { return null; }
     public boolean registerListener(SensorEventListener listener, Sensor sensor, int samplingPeriodUs) { return false; }
     public void unregisterListener(SensorEventListener listener) {}

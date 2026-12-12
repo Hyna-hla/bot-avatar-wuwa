@@ -176,7 +176,15 @@ async function waitForPageWsUrl(userDataDir, chromeProc, executablePath, getSpaw
       );
     }
     if (existsSync(portFile)) {
-      const portText = readFileSync(portFile, 'utf8').trim();
+      let portText = '';
+      try {
+        portText = readFileSync(portFile, 'utf8').trim();
+      } catch (err) {
+        // Windows: antivirus / search indexer can briefly lock the freshly created
+        // DevToolsActivePort file (EBUSY / EPERM). Treat as "not ready yet" and retry
+        // on the next tick instead of failing the whole test suite.
+        if (err.code !== 'EBUSY' && err.code !== 'EPERM' && err.code !== 'ENOENT') throw err;
+      }
       const port = Number(portText.split(/\r?\n/)[0]);
       if (Number.isInteger(port) && port > 0) {
         try {

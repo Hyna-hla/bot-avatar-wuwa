@@ -35,6 +35,8 @@ const zh = {
       shy: '害羞',
       dizzy: '眩晕',
       greet: '问好',
+      poke: '戳脸',
+      flutter: '蝶翼轻扇',
     },
     expression: { neutral: '平静', happy: '开心', wink: '俏皮', starry: '星芒', sleepy: '困倦', angry: '生气' },
   },

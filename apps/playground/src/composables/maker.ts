@@ -7,6 +7,7 @@ import { AvatarMaker, AvatarStore, type SavedAvatar, type SvgLayer, type SvgLaye
 import { refreshSaved, removeSaved, newId } from '../lib/saved';
 import { TWEAKS, defaultTweaks, applyTweaks, type Rig, type Tweaks } from '../lib/tweaks';
 import { composeFlatLayer, prepareFaceCache, renderRecoloredFace, type FaceCache } from '../lib/recolor';
+import { runBrowser9GridQa, type QaReport } from '../lib/browser-qa';
 import { t, type MsgKey } from '../i18n';
 import { makerText } from '../i18n/maker';
 
@@ -402,11 +403,73 @@ export function createMaker(initialMode: MakerMode = 'svg') {
 
   async function download() {
     if (!draft.value) return;
-    const blob = new Blob([JSON.stringify(await buildExportPack())], { type: 'application/json' });
+    const packed = await buildExportPack();
+    // 导出前跑一遍浏览器实时 9 宫格极限视角质检（提示不阻断，结果同时展示在质检面板）
+    try {
+      qaRunning.value = true;
+      const report = await runBrowser9GridQa(packed);
+      qaReport.value = report;
+      saveStatus.value = report.ok
+        ? { raw: `9 宫格质检通过 ✓（边界裁切 0px · 下巴暗碗 ${report.chinDarkBowlRatio}）` }
+        : { raw: `9 宫格质检未通过：边界裁切 ${report.borderClipPx}px · 下巴暗碗 ${report.chinDarkBowlRatio}（仍可导出，建议先调整）`, error: true };
+    } catch (err) {
+      console.error(err);
+    } finally {
+      qaRunning.value = false;
+    }
+    const blob = new Blob([JSON.stringify(packed)], { type: 'application/json' });
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: fileName.value });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+
+  // ---------- browser 9-grid extreme-angle QA ----------
+  const qaRunning = ref(false);
+  const qaReport = shallowRef<QaReport | null>(null);
+  async function runQa() {
+    if (!draft.value || qaRunning.value) return;
+    qaRunning.value = true;
+    try {
+      const packed = await buildExportPack();
+      const report = await runBrowser9GridQa(packed);
+      qaReport.value = report;
+      saveStatus.value = report.ok
+        ? { raw: `9 宫格质检通过 ✓（边界裁切 0px · 下巴暗碗 ${report.chinDarkBowlRatio}）` }
+        : { raw: `9 宫格质检未通过：边界裁切 ${report.borderClipPx}px · 下巴暗碗 ${report.chinDarkBowlRatio}`, error: true };
+    } catch (err) {
+      console.error(err);
+      saveStatus.value = { raw: `质检运行失败：${(err as Error).message || err}`, error: true };
+    } finally {
+      qaRunning.value = false;
+    }
+  }
+  // ---------- one-click push to the local desktop pet (Phase 10) ----------
+  const pushingDesktop = ref(false);
+  const pushStatusText = ref('');
+  async function pushToDesktop() {
+    if (!draft.value || pushingDesktop.value) return;
+    pushingDesktop.value = true;
+    pushStatusText.value = '';
+    try {
+      const packed = await buildExportPack();
+      const res = await fetch('http://127.0.0.1:18765/api/import-pack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: `${packed.name || 'custom'}.json`, pack: packed }),
+      });
+      const data = await res.json();
+      pushStatusText.value = data.ok
+        ? `🎉 已成功热加载到桌面宠物：${data.name}`
+        : data.cancelled
+          ? '已在桌面端取消导入'
+          : `导入失败：${data.error}`;
+    } catch {
+      pushStatusText.value = '未检测到本地运行中的桌面宠物（请先启动 pnpm pet 或 WuWaBotPet.exe）';
+    } finally {
+      pushingDesktop.value = false;
+    }
+  }
+
   async function save() {
     const c = current.value;
     if (!c) return;
@@ -515,6 +578,8 @@ export function createMaker(initialMode: MakerMode = 'svg') {
     faceTint, canFaceTint, faceShown, facePicked, setFaceHex, draft, layers,
     picking, skinCss, pickedSkin, autoSkin,
     name, isSaved, saveStatus, saveStatusText, displayName, fileName, embedCode, download, save,
+    qaRunning, qaReport, runQa,
+    pushingDesktop, pushStatusText, pushToDesktop,
     openRecord, remove, importFile,
   };
 }

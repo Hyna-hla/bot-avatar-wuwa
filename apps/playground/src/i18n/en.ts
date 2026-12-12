@@ -36,6 +36,8 @@ const en: Messages = {
       shy: 'Shy',
       dizzy: 'Dizzy',
       greet: 'Greet',
+      poke: 'Poke',
+      flutter: 'Flutter',
     },
     expression: { neutral: 'Neutral', happy: 'Happy', wink: 'Wink', starry: 'Starry', sleepy: 'Sleepy', angry: 'Angry' },
   },

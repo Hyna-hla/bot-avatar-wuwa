@@ -379,6 +379,8 @@
             <button class="mini-btn" data-wp="120">120</button>
             <button class="mini-btn" data-wp="180">180</button>
             <button class="mini-btn" id="wpPlus">+20</button>
+            <button class="mini-btn" id="wpMinus40">-40</button>
+            <button class="mini-btn" id="wpMinus60">-60</button>
           </div>
         </div>
         <div class="chips-scroll">
@@ -673,6 +675,15 @@
       wpPlus.addEventListener('click', () => {
         const cur = getWaveplateState()?.cur ?? 0;
         syncWaveplates((cur + 20) % 260);
+      });
+      // Phase 8: 刷本一键扣减（-40 声骸 / -60 无音区&周本），钳位到 [0, 240]
+      document.getElementById('wpMinus40').addEventListener('click', () => {
+        const cur = getWaveplateState()?.cur ?? 0;
+        syncWaveplates(Math.max(0, cur - 40));
+      });
+      document.getElementById('wpMinus60').addEventListener('click', () => {
+        const cur = getWaveplateState()?.cur ?? 0;
+        syncWaveplates(Math.max(0, cur - 60));
       });
       setInterval(renderWaveplates, 30000);
       renderWaveplates();

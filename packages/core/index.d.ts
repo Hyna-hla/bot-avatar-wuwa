@@ -63,7 +63,9 @@ export type AvatarAction =
   | 'starry'
   | 'shy'
   | 'dizzy'
-  | 'greet';
+  | 'greet'
+  | 'poke'
+  | 'flutter';
 
 /**
  * What a clip animates. Eyes (absolute): lid 1 open → 0 closed, bend 0 → 1 (closed line → ^),
@@ -116,6 +118,14 @@ export interface BotAvatarElement extends HTMLElement {
   blink: 'off' | null;
   /** Play an action on top of the pointer following; resolves when it's over (or replaced). */
   play(action: AvatarAction | (string & {}) | AvatarClip): Promise<void>;
+  /** Mouthless chibi jelly poke: volume-keeping squash & stretch + blush warmth + bounded wing/twinkle afterglow. */
+  poke(strength?: number): void;
+  /** Feed a 0..1 real-time voice/music amplitude envelope (mouthless jelly breathing, no lip-sync). */
+  setVoiceAmplitude(amp: number): void;
+  /** AI assistant state: 'thinking' shows rotating star-orbit bean eyes; 'speaking' keeps a soft shimmer. */
+  setAgentState(state: 'idle' | 'thinking' | 'speaking'): void;
+  /** Optional BPM groove (0 = off, default): soft jelly nod per beat + ±3.2° roll sway; 0 settles back in ~0.3s. */
+  setGrooveBpm(bpm?: number): void;
 }
 
 export interface BotAvatarStatic {

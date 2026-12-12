@@ -18,7 +18,7 @@
     "typecheck": "pnpm --filter playground typecheck",
     "test": "node --test tests/*.test.mjs",
     "pet": "pnpm --filter desktop-pet start",
-    "pet:exe": "pnpm --filter desktop-pet build:exe",
+    "pet:exe": "pnpm --filter playground build && pnpm --filter desktop-pet build:exe",
     "pet:apk": "pnpm --filter mobile-pet build:apk"
   },
   "packageManager": "pnpm@11.8.0"

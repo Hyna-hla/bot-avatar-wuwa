@@ -192,6 +192,7 @@
   const EYE_SPRING = { stiffness: 520, damping: 0.85 };
   const LOCK_SPRING = { stiffness: 60, damping: 0.45 }; // side locks: a slower follower → a swing or two
   const BACK_EXTRA_SPRING = { stiffness: 85, damping: 0.75 }; // rear ornaments / floating ponytail lag
+  const JELLY_SPRING = { stiffness: 360, damping: 0.3 }; // mouthless chibi jelly: underdamped squash & stretch
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
 
@@ -641,6 +642,9 @@
     uniform vec4 uWiden;    // rig.faceWidth: factor − 1 (0 = off), where it eases out (from, to), center x
     uniform float uFlatPlane; // 1.0: flat rigid plane at z = uDz (skips inside falloff & head relief)
     uniform float uUnlit;     // 1.0: vShade = 1.0 (skips directional turn darkening/brightening)
+    uniform float uJellyX;    // mouthless jelly: horizontal volume-keeping scale about the pivot (1.0 = off)
+    uniform float uWingFlap;  // backExtra wing fold amount (0.0 = off)
+    uniform vec2 uFlapAnchor; // wing-fold UV anchor (the wing root)
     varying vec2 vUV;
     varying float vShade;
     varying float vShadeIn; // back shell seen from the inside (see the end of main)
@@ -715,6 +719,18 @@
       }
       p.x = stretch(p.x, uSX);
       p.y = stretch(p.y, uSY);
+      // Mouthless chibi jelly: horizontal volume-keeping compression about the pivot
+      // (strict != guard: untouched at the 1.0 identity default → v1 pixel hash intact).
+      if (uJellyX != 1.0) {
+        p.x *= uJellyX;
+      }
+      // Shorekeeper-style wing micro-flap on the rigid backExtra plane only.
+      if (uFlatPlane > 0.5 && uWingFlap != 0.0) {
+        vec2 rel = aUV - uFlapAnchor;
+        float wingMask = clamp(length(rel) * 1.8, 0.0, 1.0);
+        p.x -= rel.x * uWingFlap * 0.16 * wingMask;
+        p.y += abs(rel.x) * uWingFlap * 0.08 * wingMask;
+      }
       if (uMove > 0.5) {
         // Actions: tilt about the head's center, then hop / squash about the bottom of the head.
         p.xy = mat2(uRoll.x, uRoll.y, -uRoll.y, uRoll.x) * p.xy + uPivot.xy;
@@ -801,6 +817,7 @@
     uniform vec4 uShellHead; // head ellipse in model space: center x, y, rx, ry
     uniform float uShellCam; // camera distance
     uniform vec2 uShellFx;   // how deep back the outline's details fade out, how much they droop
+    uniform vec4 uChibiFx;   // x: blushBoost, y: thinkingPhase (>0 active), z: twinkleEnergy, w: twinkleTime
 
     // The color of the outline that the back shell pixel at vView continues: follow the line
     // of sight from the camera to the depth the outline lies at (it differs per direction, so
@@ -987,15 +1004,36 @@
           if (uEyeStyle > 0.5) e = wuwaEye(e, t, !left, 1.0, 0.0);
         }
         c.rgb = e.rgb + c.rgb * (1.0 - e.a);
-        // Optional bashful rosy cheek-bridge flush during shy action
-        if (uEyeExtra.w > 0.005 && c.a > 0.01) {
+        // Grok-style AI thinking: rotating twin-star orbit ring inside the bean eyes
+        // (t is the eye-texture UV the uEyeL / uEyeR geometry lives in).
+        if (uChibiFx.y > 0.001) {
+          vec2 dL = (t - uEyeL.xy) / max(uEyeL.zw, vec2(0.001));
+          vec2 dR = (t - uEyeR.xy) / max(uEyeR.zw, vec2(0.001));
+          vec2 dEye = (dot(dL, dL) < dot(dR, dR)) ? dL : dR;
+          float r = length(dEye);
+          if (r < 0.95) {
+            float ang = uChibiFx.y * 6.2831853;
+            vec2 orb1 = vec2(cos(ang), sin(ang)) * 0.48;
+            vec2 orb2 = -orb1;
+            float ring = smoothstep(0.10, 0.0, abs(r - 0.48)) * 0.35;
+            float dot1 = smoothstep(0.24, 0.02, length(dEye - orb1));
+            float dot2 = smoothstep(0.18, 0.02, length(dEye - orb2)) * 0.75;
+            float glow = clamp(ring + dot1 + dot2, 0.0, 1.0) * c.a;
+            vec3 starCol = mix(uIris, vec3(1.0), 0.72);
+            c.rgb = mix(c.rgb, starCol * c.a, glow * 0.85);
+            c.rgb = min(c.rgb, vec3(c.a)); // strict premultiplied clamp
+          }
+        }
+        // Optional bashful rosy cheek-bridge flush during shy action (+ chibi blush warmth)
+        float shyAmt = uChibiFx.x > 0.0 ? clamp(uEyeExtra.w + uChibiFx.x, 0.0, 1.0) : uEyeExtra.w;
+        if (shyAmt > 0.005 && c.a > 0.01) {
           float midX = 0.5 * (uEyeAt.x + uEyeAt.y);
           float spanX = max(abs(uEyeAt.y - uEyeAt.x), 0.12);
           float cy = uEyeAt.z + 0.30 * spanX;
           float bL = 1.0 - smoothstep(0.0, 0.42 * spanX, length((p - vec2(uEyeAt.x - 0.12 * spanX, cy)) * vec2(1.0, 1.65)));
           float bR = 1.0 - smoothstep(0.0, 0.42 * spanX, length((p - vec2(uEyeAt.y + 0.12 * spanX, cy)) * vec2(1.0, 1.65)));
           float bM = 1.0 - smoothstep(0.0, 0.52 * spanX, length((p - vec2(midX, cy - 0.05 * spanX)) * vec2(0.85, 2.2)));
-          float flush = uEyeExtra.w * (1.0 - e.a) * clamp(0.32 * max(bL, bR) + 0.16 * bM, 0.0, 0.36);
+          float flush = shyAmt * (1.0 - e.a) * clamp(0.32 * max(bL, bR) + 0.16 * bM, 0.0, 0.36);
           c.rgb = mix(c.rgb, vec3(0.97, 0.56, 0.60) * c.a, flush);
         }
       } else if (uEyeMode > 0.5) {
@@ -1018,6 +1056,18 @@
       if (c.a < uCutoff) discard;
       c.rgb *= uBackPass > 0.5 && !gl_FrontFacing ? vShadeIn : vShade;
       if (uEyeStyle > 0.5) c.rgb = min(c.rgb, vec3(c.a));
+      // Starry veil / wing highlight twinkle: spatial-phase shimmer on bright star pixels only.
+      if (uChibiFx.z > 0.001 && c.a > 0.05) {
+        vec3 unpre = c.rgb / max(c.a, 0.001);
+        float luma = dot(unpre, vec3(0.299, 0.587, 0.114));
+        if (luma > 0.78) {
+          float cellHash = fract(sin(dot(floor(vUV * 96.0), vec2(12.9898, 78.233))) * 43758.5453);
+          float pulse = 0.5 + 0.5 * sin(uChibiFx.w * 5.5 + cellHash * 6.2831853);
+          float spark = smoothstep(0.78, 0.96, luma) * pulse * uChibiFx.z * 0.42;
+          c.rgb += vec3(spark) * c.a;
+          c.rgb = min(c.rgb, vec3(c.a)); // strict premultiplied clamp
+        }
+      }
       gl_FragColor = c;
     }`;
 
@@ -1088,6 +1138,10 @@
         uWiden: U('uWiden'),
         uFlatPlane: U('uFlatPlane'),
         uUnlit: U('uUnlit'),
+        uJellyX: U('uJellyX'),
+        uWingFlap: U('uWingFlap'),
+        uFlapAnchor: U('uFlapAnchor'),
+        uChibiFx: U('uChibiFx'),
         uCutoff: U('uCutoff'),
         uAlpha: U('uAlpha'),
         uEyeStyle: U('uEyeStyle'),
@@ -1132,6 +1186,10 @@
       gl.uniform1f(U('uShellRim'), 0);
       gl.uniform1f(U('uFlatPlane'), 0);
       gl.uniform1f(U('uUnlit'), 0);
+      gl.uniform1f(U('uJellyX'), 1);
+      gl.uniform1f(U('uWingFlap'), 0);
+      gl.uniform2f(U('uFlapAnchor'), 0.38, 0.42);
+      gl.uniform4f(U('uChibiFx'), 0, 0, 0, 0);
       gl.uniform1f(U('uSmoothShade'), 0);
       gl.uniform1f(U('uAlpha'), 1);
       gl.uniform1f(U('uEyeStyle'), 0);
@@ -1387,6 +1445,9 @@
       gl.uniform1f(loc.uBackPass, 0);
       gl.uniform1f(loc.uFlatPlane, 0);
       gl.uniform1f(loc.uUnlit, 0);
+      gl.uniform1f(loc.uJellyX, 1);
+      gl.uniform1f(loc.uWingFlap, 0);
+      gl.uniform4f(loc.uChibiFx, 0, 0, 0, 0);
       gl.uniform1f(loc.uAlpha, 1);
       gl.uniform1f(loc.uHang, 0);
       gl.uniform3f(loc.uRamp, 0, 0, 0);
@@ -1428,12 +1489,17 @@
       gl.uniform1f(loc.uShade, rig.shade ?? 0);
       gl.uniform1f(loc.uSmoothShade, rig.smoothShade ? 1 : 0);
       // Actions: head tilt, hop, squash (volume-keeping: wider when squashed).
-      const moving = fx.roll !== 0 || fx.x !== 0 || fx.y !== 0 || fx.sy !== 0;
+      // Mouthless jelly rides the same volume-keeping pipeline: vertical × (1 + jelly),
+      // horizontal ÷ sqrt(1 + jelly) about the pivot (uJellyX) — identity at jelly = 0.
+      const jelly = av.jelly || 0;
+      const jellyActive = Math.abs(jelly) > 1e-4;
+      const moving = fx.roll !== 0 || fx.x !== 0 || fx.y !== 0 || fx.sy !== 0 || jellyActive;
       const ra = moving ? fx.roll * DEG : 0;
       const squash = 1 + fx.sy;
       gl.uniform1f(loc.uMove, moving ? 1 : 0);
       gl.uniform3f(loc.uRoll, Math.cos(ra), Math.sin(ra), ra);
-      gl.uniform4f(loc.uBody, fx.x, fx.y, 1 / Math.sqrt(squash), squash);
+      gl.uniform4f(loc.uBody, fx.x, fx.y, 1 / Math.sqrt(squash), squash * (1 + jelly));
+      gl.uniform1f(loc.uJellyX, jellyActive ? 1 / Math.sqrt(Math.max(0.5, 1 + jelly)) : 1);
       gl.uniform2f(loc.uAnchor, rig.head.x - 0.5, 0.5 - (rig.head.y + rig.head.ry));
       const eyes = av.eyesTex && rig.eyes;
       const eyeMode = !eyes ? 0 : rig.eyes.mode === 'sprite' ? 2 : 1;
@@ -1443,6 +1509,8 @@
       const form = !!geo && (fx.lid < 0.999 || fx.bend > 0.001 || fx.cut > 0.001 || (fx.wink || 0) > 0.001 || (fx.squeeze || 0) > 0.001);
       const eyeStyle = av.getAttribute('eye-style') || rig.eyes?.style || 'solid';
       const wuwaEyes = eyeMode === 2 && !!geo && (eyeStyle === 'wuwa' || (fx.star || 0) > 0.001);
+      // Grok-style thinking star-orbit bean eyes need the measured eye geometry too.
+      const thinking = av.agentState === 'thinking' && eyeMode === 2 && !!geo;
       gl.uniform1f(loc.uForm, form ? 1 : 0);
       gl.uniform1f(loc.uEyeStyle, wuwaEyes ? 1 : 0);
       gl.uniform4f(
@@ -1454,11 +1522,16 @@
       );
       const lights = eyeMode === 2 ? eyeLights(rig.eyes) : [1, 1];
       const tints = eyeMode === 2 ? eyeTints(rig.eyes) : [null, null];
-      if (form || wuwaEyes) {
+      if (form || wuwaEyes || thinking) {
         const size = eyeMode === 2 && rig.eyes.at ? rig.eyes.scale || 1 : 1;
         gl.uniform4fv(loc.uEyeL, geo.L);
         gl.uniform4fv(loc.uEyeR, geo.R);
         gl.uniform1f(loc.uPx, (1 + 2 * bleedOf(rig)) / w / size / zoomOf(rig));
+      }
+      if (thinking) {
+        // uIris is otherwise only bound in mask mode; the thinking ring mixes toward it.
+        const ic = geo.colors?.[0] || rig.eyes?.iris || [120, 160, 255];
+        gl.uniform3f(loc.uIris, ic[0] / 255, ic[1] / 255, ic[2] / 255);
       }
       if (form) {
         // per eye: the tint, else its own color (sprite) or the iris color (mask), scaled by light
@@ -1514,8 +1587,16 @@
         gl.uniform1f(loc.uCutoff, 0.002);
         gl.uniform1f(loc.uFlatPlane, 1);
         gl.uniform1f(loc.uUnlit, be?.unlit === false ? 0 : 1);
+        // Bounded wing micro-flap + starry twinkle while the afterglow energy lasts.
+        const flapE = av.flapEnergy || 0;
+        if (flapE > 1e-3) {
+          gl.uniform1f(loc.uWingFlap, Math.sin((av.fxClock || 0) * 11.0) * flapE);
+          gl.uniform4f(loc.uChibiFx, 0, 0, av.twinkleEnergy || 0, av.fxClock || 0);
+        }
         layer(av.backExtraTex, rig.backExtraDepth ?? -0.14, false);
         gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+        gl.uniform1f(loc.uWingFlap, 0);
+        gl.uniform4f(loc.uChibiFx, 0, 0, 0, 0);
         gl.uniform1f(loc.uFlatPlane, 0);
         gl.uniform1f(loc.uUnlit, 0);
         if (beRot !== rot) {
@@ -1584,6 +1665,8 @@
       // Pass 1: depth only, from its solid part. Whatever folds behind the front of the
       // head when it turns is then hidden in pass 2.
       if (rig.faceShade != null) gl.uniform1f(loc.uShade, rig.faceShade);
+      // Chibi face pass: blush warmth + thinking star-orbit phase (zeros = strict identity).
+      gl.uniform4f(loc.uChibiFx, av.blushBoost || 0, thinking ? (av.fxClock || 0) * 0.85 + 0.01 : 0, 0, 0);
       layer(av.tex, 0, eyes);
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
@@ -1599,6 +1682,7 @@
       gl.uniform1f(loc.uCutoff, 0.002);
       gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
       if (rig.faceShade != null) gl.uniform1f(loc.uShade, rig.shade ?? 0);
+      gl.uniform4f(loc.uChibiFx, 0, 0, 0, 0);
 
       // Front hair, floating in front of the head so it slides over the forehead / cheeks
       // when the head turns. Always on top.
@@ -1642,7 +1726,10 @@
           gl.uniform1f(loc.uHang, 0);
           gl.uniform3f(loc.uRamp, r[0], r[1], rig.backDepth ?? -0.08);
         }
+        // Starry veil / crown highlight twinkle (bounded afterglow energy).
+        gl.uniform4f(loc.uChibiFx, 0, 0, av.twinkleEnergy || 0, av.fxClock || 0);
         gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+        gl.uniform4f(loc.uChibiFx, 0, 0, 0, 0);
         gl.uniform1f(loc.uAlpha, 1);
         gl.uniform1f(loc.uHang, 0);
         gl.uniform3f(loc.uRamp, 0, 0, 0);
@@ -1940,6 +2027,22 @@
         sy: [[0, 0], [0.16, 0.025, 'out'], [0.40, -0.035, 'out'], [0.90, -0.02], [1.26, 0, 'outBack'], [1.35, 0]],
       },
     },
+    // Mouthless chibi face-poke (>_<): quick squeeze chevron, bashful blush bloom, tiny jelly hop.
+    poke: {
+      tracks: {
+        squeeze: [[0, 'from'], [0.07, 1, 'out'], [0.28, 0.4, 'inOut'], [0.52, 'base', 'out']],
+        shy: [[0, 'from'], [0.12, 0.85, 'out'], [0.75, 'base', 'inOut']],
+        y: [[0, 0], [0.08, 0.025, 'out'], [0.26, -0.015, 'outBack'], [0.48, 0, 'inOut']],
+      },
+    },
+    // Shorekeeper-style wing flutter: gentle happy bend sway, shy shimmer, soft roll.
+    flutter: {
+      tracks: {
+        bend: [[0, 'from'], [0.16, 0.9, 'out'], [0.72, 0.9], [0.95, 'base', 'inOut']],
+        shy: [[0, 'from'], [0.20, 0.55, 'out'], [0.95, 'base', 'inOut']],
+        roll: [[0, 0], [0.22, 4, 'out'], [0.55, -3, 'inOut'], [0.90, 0, 'out']],
+      },
+    },
   };
 
   // Switching the held expression: through a blink when the eye shape changes (close,
@@ -2037,6 +2140,17 @@
       this.fading = [];
       this.fx = this.computeFx();
       this.blinkTimer = 0;
+      // Mouthless chibi expressiveness: jelly spring, blush warmth, bounded wing/twinkle afterglow.
+      this.jelly = 0;
+      this.vJelly = 0;
+      this.jellyTarget = 0;
+      this.blushBoost = 0;
+      this.flapEnergy = 0;
+      this.twinkleEnergy = 0;
+      this.fxClock = 0;
+      this.agentState = 'idle'; // 'idle' | 'thinking' | 'speaking'
+      this.grooveBpm = 0; // optional BPM groove mode (0 = fully off → zero idle RAF)
+      this.groovePhase = 0;
       this.tex = null;
       this.eyesTex = null;
       this.eyeGeo = null;
@@ -2098,6 +2212,15 @@
         this.backExtraYaw = this.yaw;
         this.vBackExtra = 0;
       }
+      // (Re)start the mouthless chibi state from a clean, zero-energy slate.
+      this.jelly = 0;
+      this.vJelly = 0;
+      this.jellyTarget = 0;
+      this.blushBoost = 0;
+      this.flapEnergy = 0;
+      this.twinkleEnergy = 0;
+      this.fxClock = 0;
+      this.agentState = 'idle';
       this.style.setProperty('--bot-avatar-bleed', `${(bleedOf(r) * 100).toFixed(2)}%`);
       this.resize();
       const loaded = this.load();
@@ -2318,6 +2441,29 @@
           this.backExtraYaw = headYawNow;
           this.vBackExtra = 0;
         }
+        // Underdamped jelly spring (volume-keeping squash & stretch), sub-stepped like the rest.
+        [this.jelly, this.vJelly] = spring(this.jelly, this.vJelly, this.jellyTarget, JELLY_SPRING, h);
+      }
+      // Optional BPM groove: one soft jelly nod per beat (guarded — default 0 keeps the
+      // zero-idle-RAF contract and the v1 pixel baseline byte-identical).
+      if (this.grooveBpm > 0) {
+        this.groovePhase = (this.groovePhase + dt * (this.grooveBpm / 60) * Math.PI * 2) % (Math.PI * 4);
+        this.jelly = Math.sin(this.groovePhase) * 0.032;
+        this.jellyTarget = this.jelly;
+        this.vJelly = 0;
+      }
+      // Bounded exponential decay: blush / wing-flap / twinkle afterglow settles to zero in
+      // ~1.8–2.4s, so the renderer can drop this avatar from its active set (zero idle RAF).
+      const decayFast = Math.exp(-dt * 2.2);
+      const decaySlow = Math.exp(-dt * 1.4);
+      this.blushBoost = this.blushBoost > 1e-3 ? this.blushBoost * decaySlow : 0;
+      this.flapEnergy = this.flapEnergy > 1e-3 ? this.flapEnergy * decayFast : 0;
+      this.twinkleEnergy =
+        this.agentState !== 'idle'
+          ? Math.max(0.65, this.twinkleEnergy)
+          : this.twinkleEnergy > 1e-3 ? this.twinkleEnergy * decaySlow : 0;
+      if (this.flapEnergy > 0 || this.twinkleEnergy > 0 || this.agentState === 'thinking') {
+        this.fxClock = (this.fxClock + dt) % 600;
       }
       const [ex, ey] = this.eyeTarget();
       const done =
@@ -2342,6 +2488,11 @@
         this.vLock = 0;
         this.backExtraYaw = this.yaw;
         this.vBackExtra = 0;
+        this.jelly = this.jellyTarget;
+        this.vJelly = 0;
+        this.blushBoost = 0;
+        this.flapEnergy = 0;
+        this.twinkleEnergy = 0;
       }
       return done;
     }
@@ -2354,6 +2505,12 @@
     play(what) {
       const clip = typeof what === 'string' ? CLIPS[what] : what;
       if (!clip?.tracks) return Promise.reject(new Error(`bot-avatar: unknown action "${what}"`));
+      // Charge a bounded wing-flap / twinkle afterglow for expressive clips on 6-layer packs
+      // (never for blinks, never for v1 packs without extras → v1 baseline stays untouched).
+      if (what !== 'blink' && what !== 'blink2' && (this.backExtraTex || this.frontExtraTex)) {
+        this.flapEnergy = Math.min(1.0, this.flapEnergy + 0.65);
+        this.twinkleEnergy = Math.min(1.0, this.twinkleEnergy + 0.75);
+      }
       const layer = clip.layer === 'blink' ? 'blink' : 'action';
       if (layer === 'blink' && this.fx.lid < 0.5) return Promise.resolve(); // eyes are shut already (^ ^)
       return new Promise((done) => {
@@ -2385,8 +2542,65 @@
       }
     }
 
+    // ---- mouthless chibi interactions (jelly poke / voice envelope / AI agent state) ----
+
+    /** Trigger a volume-keeping jelly squash & stretch with blush warmth and a bounded
+     *  wing-flap / star-twinkle afterglow (face poke, head pat, speech bubble pop). */
+    poke(strength = 0.14) {
+      const s = Math.max(0.02, Math.min(0.3, Number(strength) || 0.14));
+      this.vJelly -= s * 16.0;
+      this.blushBoost = Math.min(0.75, this.blushBoost + s * 2.2);
+      this.flapEnergy = Math.min(1.0, this.flapEnergy + 0.85);
+      this.twinkleEnergy = Math.min(1.0, this.twinkleEnergy + 0.95);
+      if (this.tex) getRenderer().wake(this);
+    }
+
+    /** Feed a 0..1 real-time voice / music amplitude envelope: the mouthless dango head
+     *  bounces softly with the sound (no mouth, no lip-sync — volume-keeping jelly only). */
+    setVoiceAmplitude(amp) {
+      const a = Math.max(0, Math.min(1, Number(amp) || 0));
+      this.jellyTarget = a * 0.11;
+      if (a > 0.01) this.twinkleEnergy = Math.max(this.twinkleEnergy, a * 0.65);
+      if (this.tex) getRenderer().wake(this);
+    }
+
+    /** Set the AI assistant state: 'idle' | 'thinking' | 'speaking'. 'thinking' swaps the
+     *  bean eyes for a rotating twin-star orbit ring; leaving it blinks back to normal. */
+    setAgentState(state) {
+      const next = state === 'thinking' || state === 'speaking' ? state : 'idle';
+      if (this.agentState === next) return;
+      const prev = this.agentState;
+      this.agentState = next;
+      if (next === 'idle') this.jellyTarget = 0;
+      if (prev === 'thinking' && next !== 'thinking') this.play('blink');
+      if (next !== 'idle') this.twinkleEnergy = Math.max(this.twinkleEnergy, 0.8);
+      if (this.tex) getRenderer().wake(this);
+    }
+
+    /** Optional music-beat groove mode: 0 (default) = fully off, so the zero-idle-RAF
+     *  baseline is untouched. While > 0 the dango head gives one soft jelly nod per beat
+     *  and sways ±3.2° in roll; setGrooveBpm(0) lets the spring settle back within ~0.3s
+     *  and the renderer drops the avatar from its active set again. */
+    setGrooveBpm(bpm = 0) {
+      const val = Math.max(0, Math.min(200, Number(bpm) || 0));
+      this.grooveBpm = val;
+      this.groovePhase = 0;
+      if (val === 0) this.jellyTarget = 0;
+      if (this.tex) getRenderer().wake(this);
+    }
+
     busy() {
-      return !!(this.layers.expr || this.layers.action || this.layers.blink || this.fading.length);
+      // Bounded chibi energy keeps the RAF loop alive only while something is actually
+      // moving; once it decays below threshold (and no thinking state), the avatar sleeps.
+      const chibiBusy =
+        this.grooveBpm > 0 ||
+        Math.abs(this.jelly - this.jellyTarget) > 1e-4 ||
+        Math.abs(this.vJelly) > 1e-4 ||
+        this.blushBoost > 1e-3 ||
+        this.flapEnergy > 1e-3 ||
+        this.twinkleEnergy > 1e-3 ||
+        this.agentState === 'thinking';
+      return !!(this.layers.expr || this.layers.action || this.layers.blink || this.fading.length || chibiBusy);
     }
 
     advance(dt) {
@@ -2433,6 +2647,9 @@
         }
         if (c) apply(c);
       }
+      // Optional groove sway: gentle ±3.2° roll at half the beat frequency (roll is consumed
+      // by the renderer from fx, so it is layered here rather than in the [yaw,pitch] headPose pair).
+      if (this.grooveBpm > 0) fx.roll += Math.sin(this.groovePhase * 0.5) * 3.2;
       if (reduceMotion?.matches) for (const ch of BODY_CHANNELS) fx[ch] = 0; // expressions only, no motion
       return fx;
     }

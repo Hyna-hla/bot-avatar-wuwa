@@ -147,6 +147,15 @@ Same canvas size, same position and scale, same solid background color as image 
 4. "eyes": ONLY the two upright symmetric capsule/oval eyes in their exact original position, shape, and flat base iris hue on a transparent background (dynamic gradient and catchlights are rendered by the wuwa WebGL eye shader).
 5. "hair": ONLY the front bangs (preserving all multi-tone gradients and highlight streaks) and hanging front side locks/curls framing the cheeks on a transparent background, with no headwear, horns, or veils mixed in.
 6. "frontExtra" (optional): ONLY foreground headwear, resonance horns, headbands, hairclips, floral ornaments (e.g. white lily), or semi-transparent veils (preserving true translucent alpha 0.40–0.86 for sheer butterfly or lace veils) on a transparent background above "hair".`,
+
+      chibiMouthless: [
+        'Create a 1024x1024 flat-shaded 2D chibi floating-head mascot avatar inspired by Grok-bot mouthless mochi style for the Wuthering Waves character shown in the reference.',
+        'STRICT ART RULES:',
+        '1. MOUTHLESS MOCHI FACE: Rounded soft porcelain-cream chibi face with two soft pink oval cheek blushes and ZERO mouth, ZERO nose line, ZERO chin shadow.',
+        '2. BEAN EYES: Two clean vertical oval solid-color eyes matching the character iris hue, with thin floating eyebrows.',
+        '3. OVERSIZED SIGNATURE HEADGEAR: Emphasize iconic Wuthering Waves hair accessories, starry veil, glowing butterfly wing, or crown with clean closed lineart.',
+        '4. SOLID NEUTRAL BACKGROUND: Place on uniform flat neutral gray #888888 background, centered, no shoulders/neck/body, crisp alpha-ready silhouette.',
+      ].join('\n'),
     },
   };
 })();

@@ -13,6 +13,10 @@ importers:
       electron:
         specifier: ^35.1.5
         version: 35.1.5
+    optionalDependencies:
+      koffi:
+        specifier: ^2.9.0
+        version: 2.16.4
 
   apps/mobile-pet: {}
 
@@ -757,6 +761,9 @@ packages:
 
   keyv@4.0.0:
     resolution: {integrity: sha512-U7ioE8AimvRVLfw4LffyOIRhL2xVgmE8T22L6i0BucSnBUyv4w+I7VN/zVZwRKHOI6ZRUcdMdWHQ8KSUvGpEog==}
+
+  koffi@2.16.4:
+    resolution: {integrity: sha512-EE31wJCADvsUntlzrbWvSh9Eii6hRJRWYSREWqWnKT+f3j0PWt7cFp7Gzb6FKtEk/yBIJu/HxfzfDl+FcDp1Sg==}
 
   lodash@4.18.1:
     resolution: {integrity: sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==}
@@ -1706,6 +1713,9 @@ snapshots:
   keyv@4.0.0:
     dependencies:
       json-buffer: 3.0.1
+
+  koffi@2.16.4:
+    optional: true
 
   lodash@4.18.1:
     optional: true

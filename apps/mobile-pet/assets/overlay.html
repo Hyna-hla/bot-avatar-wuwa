@@ -53,12 +53,52 @@
     #bubble.visible {
       opacity: 1;
     }
+    /* Q 版漫符粒子层：纯 CSS 动画，零额外 RAF */
+    #emote-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 40;
+    }
+    .emote {
+      position: absolute;
+      font-size: 20px;
+      line-height: 1;
+      will-change: transform, opacity;
+      animation: emote-float 1.15s cubic-bezier(0.22, 0.9, 0.3, 1) forwards;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+    }
+    @keyframes emote-float {
+      0% {
+        transform: translate(-50%, -50%) scale(0.4) rotate(var(--tilt, 0deg));
+        opacity: 0;
+      }
+      18% {
+        transform: translate(-50%, -60%) scale(1.18) rotate(var(--tilt, 0deg));
+        opacity: 1;
+      }
+      65% {
+        transform: translate(-50%, calc(-50% - 24px)) scale(1) rotate(var(--tilt, 0deg));
+        opacity: 0.95;
+      }
+      100% {
+        transform: translate(-50%, calc(-50% - 44px)) scale(0.85) rotate(var(--tilt, 0deg));
+        opacity: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .emote {
+        animation-duration: 0.5s;
+      }
+    }
   </style>
 </head>
 <body>
   <div id="wrap">
     <div id="bubble"></div>
     <bot-avatar id="pet" blink="auto"></bot-avatar>
+    <div id="emote-layer"></div>
   </div>
 
   <script src="vendor/bot-avatar.js"></script>
@@ -102,6 +142,26 @@
         timer = setTimeout(() => bubble.classList.remove('visible'), 1700);
       }
 
+      // Q 版漫符粒子：头顶飘出的表情粒子（纯 CSS 动画，上限 6 颗）
+      const emoteLayer = document.getElementById('emote-layer');
+      const EMOTE_GLYPHS = { happy: '💖', love: '💕', dizzy: '💫', sleepy: '💤', alert: '❗', question: '❓', sweat: '💧' };
+      function spawnEmote(kind, x, y) {
+        const glyph = EMOTE_GLYPHS[kind] || EMOTE_GLYPHS.happy;
+        if (emoteLayer.childElementCount >= 6) emoteLayer.firstElementChild.remove();
+        const box = pet.getBoundingClientRect();
+        const px = typeof x === 'number' ? x : box.left + box.width * 0.5;
+        const py = typeof y === 'number' ? y : box.top + box.height * 0.16;
+        const el = document.createElement('span');
+        el.className = 'emote';
+        el.textContent = glyph;
+        el.style.left = `${px}px`;
+        el.style.top = `${py}px`;
+        el.style.setProperty('--tilt', `${(Math.random() * 28 - 14).toFixed(1)}deg`);
+        el.addEventListener('animationend', () => el.remove(), { once: true });
+        emoteLayer.appendChild(el);
+      }
+      const EMOTE_BY_CLIP = { doze: 'sleepy', dizzy: 'dizzy', cheer: 'alert', surprised: 'alert', happy: 'happy', shy: 'love' };
+
       async function setChar(id) {
         const order = getOrder();
         if (!order.includes(id)) id = 'aemeath';
@@ -126,6 +186,8 @@
       window.__tapReact = () => {
         const clip = CLIPS[clipIdx++ % CLIPS.length];
         pet.play?.(clip);
+        pet.poke?.(0.1);
+        spawnEmote(EMOTE_BY_CLIP[clip] || ['happy', 'love', 'question'][Math.floor(Math.random() * 3)]);
         if (clip === 'happy' || clip === 'cheer') say('哼哼~ ♪');
         else if (clip === 'curious') say('嗯？');
       };
@@ -144,6 +206,31 @@
 
       window.__onDragEnd = () => {
         pet.rest?.();
+      };
+
+      // Phase 6：贴边磁吸探头姿态（Java 悬浮服务松手吸附时调用）
+      // side: -1 贴左边缘向右探头，1 贴右边缘向左探头，0 恢复居中自由态
+      window.__setEdgePeek = (side) => {
+        if (!pet) return;
+        if (side === -1) {
+          pet.style.transform = 'rotate(14deg)';
+          pet.setGaze?.(14, -2);
+        } else if (side === 1) {
+          pet.style.transform = 'rotate(-14deg)';
+          pet.setGaze?.(-14, -2);
+        } else {
+          pet.style.transform = 'rotate(0deg)';
+          pet.rest?.();
+        }
+      };
+
+      // Phase 6：摇一摇眩晕联动（Java 加速度计触发）
+      window.__shakeDizzy = () => {
+        if (!pet) return;
+        pet.play?.('dizzy');
+        pet.poke?.(0.18);
+        spawnEmote('dizzy');
+        say('呜哇…别摇啦，星域都要转晕了…');
       };
     })();
   </script>

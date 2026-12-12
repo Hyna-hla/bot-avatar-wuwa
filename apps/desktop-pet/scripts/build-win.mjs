@@ -40,6 +40,23 @@ fs.writeFileSync(path.join(resAppDir, 'package.json'), JSON.stringify(runtimePkg
 fs.cpSync(path.join(appRoot, 'src'), path.join(resAppDir, 'src'), { recursive: true });
 fs.cpSync(path.join(appRoot, 'vendor'), path.join(resAppDir, 'vendor'), { recursive: true });
 
+// 若安装了 koffi，仅拷贝其核心 JS 入口与 win32_x64 预编译二进制（约 400KB），实现零闪烁 DWM 调用
+try {
+  const koffiPkgPath = require.resolve('koffi/package.json');
+  const koffiSrcDir = path.dirname(koffiPkgPath);
+  const koffiDestDir = path.join(resAppDir, 'node_modules', 'koffi');
+  fs.mkdirSync(path.join(koffiDestDir, 'build', 'koffi'), { recursive: true });
+  fs.copyFileSync(path.join(koffiSrcDir, 'package.json'), path.join(koffiDestDir, 'package.json'));
+  fs.copyFileSync(path.join(koffiSrcDir, 'index.js'), path.join(koffiDestDir, 'index.js'));
+  const binRel = path.join('build', 'koffi', 'win32_x64', 'koffi.node');
+  if (fs.existsSync(path.join(koffiSrcDir, binRel))) {
+    fs.mkdirSync(path.join(koffiDestDir, 'build', 'koffi', 'win32_x64'), { recursive: true });
+    fs.copyFileSync(path.join(koffiSrcDir, binRel), path.join(koffiDestDir, binRel));
+  }
+} catch {
+  // 未安装 koffi 时安全跳过，运行时自动回退 PowerShell DWM 逻辑
+}
+
 // 3. Rename electron.exe -> WuWaBotPet.exe on Windows
 const srcExe = path.join(outDir, 'electron.exe');
 const dstExe = path.join(outDir, 'WuWaBotPet.exe');

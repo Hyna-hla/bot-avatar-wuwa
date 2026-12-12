@@ -1807,11 +1807,234 @@
     };
   }
 
+  /**
+   * 针对无嘴 Q 版团子头底图：
+   * 1. 从脸部无嘴中心区 (0.50w, 0.62h) 自动采样瓷白肤色种子并泛洪提取脸底掩码
+   * 2. 自动识别脸底内部左右对称的两颗竖椭圆豆豆眼，返回眼部中心/尺寸/主色
+   * 3. 自动将 face 图层上的豆豆眼洞与微小杂点（< 20px 孤立噪点）用周围肤色平滑填平，保留柔和腮红
+   */
+  function extractChibiMouthlessFeatures(imgData, opts = {}) {
+    const { width: w, height: h, data } = imgData;
+    const skinTol = opts.skinTolerance ?? 38;
+    const sx = Math.round(w * 0.50);
+    const sy = Math.round(h * 0.62);
+
+    // 在中心 11x11 窗口取中位肤色，避开偶然落下的前发发尖（如守岸人额前蓝色挑染发丝）
+    const samplesR = [], samplesG = [], samplesB = [];
+    for (let dy = -5; dy <= 5; dy++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        const idx = ((sy + dy) * w + (sx + dx)) * 4;
+        if (data[idx + 3] > 200) {
+          samplesR.push(data[idx]);
+          samplesG.push(data[idx + 1]);
+          samplesB.push(data[idx + 2]);
+        }
+      }
+    }
+    samplesR.sort((a, b) => a - b);
+    samplesG.sort((a, b) => a - b);
+    samplesB.sort((a, b) => a - b);
+    const mid = Math.floor(samplesR.length / 2);
+    const seedR = samplesR[mid] ?? 253;
+    const seedG = samplesG[mid] ?? 242;
+    const seedB = samplesB[mid] ?? 238;
+
+    const isSkinLike = (idx) => {
+      if (data[idx + 3] < 180) return false;
+      const dr = data[idx] - seedR;
+      const dg = data[idx + 1] - seedG;
+      const db = data[idx + 2] - seedB;
+      // 对偏暖粉红腮红放宽红通道正向容差，使腮红自然归入团子脸区域而不被误判为杂点
+      const blushFriendlyDr = dr > 0 ? dr * 0.45 : dr;
+      return Math.hypot(blushFriendlyDr, dg, db) <= skinTol;
+    };
+
+    // BFS 泛洪提取主团子脸区域
+    const faceMask = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let qHead = 0, qTail = 0;
+    const startPos = sy * w + sx;
+    faceMask[startPos] = 1;
+    queue[qTail++] = startPos;
+
+    let minX = sx, maxX = sx, minY = sy, maxY = sy;
+    while (qHead < qTail) {
+      const cur = queue[qHead++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+
+      const neighbors = [cur - 1, cur + 1, cur - w, cur + w];
+      for (let k = 0; k < 4; k++) {
+        const nb = neighbors[k];
+        if (nb < 0 || nb >= w * h || faceMask[nb]) continue;
+        const nx = nb % w;
+        if (Math.abs(nx - cx) > 1) continue;
+        if (isSkinLike(nb * 4)) {
+          faceMask[nb] = 1;
+          queue[qTail++] = nb;
+        }
+      }
+    }
+
+    // 在脸部包围盒内寻找非肤色内洞连通域（即候选豆豆眼与微小噪点）
+    const visited = new Uint8Array(w * h);
+    const blobs = [];
+    for (let y = minY + 2; y <= maxY - 2; y++) {
+      for (let x = minX + 2; x <= maxX - 2; x++) {
+        const p = y * w + x;
+        if (faceMask[p] || visited[p] || data[p * 4 + 3] < 180) continue;
+        let bh = 0, bt = 0;
+        const bq = [p];
+        visited[p] = 1;
+        let bx0 = x, bx1 = x, by0 = y, by1 = y;
+        let touchesFaceRim = false;
+        let sumR = 0, sumG = 0, sumB = 0;
+
+        while (bh < bq.length) {
+          const cp = bq[bh++];
+          const px = cp % w;
+          const py = (cp - px) / w;
+          if (px <= minX + 1 || px >= maxX - 1 || py <= minY + 1 || py >= maxY - 1) {
+            touchesFaceRim = true;
+          }
+          if (px < bx0) bx0 = px;
+          if (px > bx1) bx1 = px;
+          if (py < by0) by0 = py;
+          if (py > by1) by1 = py;
+          sumR += data[cp * 4];
+          sumG += data[cp * 4 + 1];
+          sumB += data[cp * 4 + 2];
+
+          const nbs = [cp - 1, cp + 1, cp - w, cp + w];
+          for (let k = 0; k < 4; k++) {
+            const nb = nbs[k];
+            if (nb < 0 || nb >= w * h || visited[nb] || faceMask[nb]) continue;
+            if (Math.abs((nb % w) - px) > 1 || data[nb * 4 + 3] < 180) continue;
+            visited[nb] = 1;
+            bq.push(nb);
+          }
+          bt++;
+        }
+
+        blobs.push({
+          pixels: bq,
+          area: bt,
+          touchesFaceRim,
+          cx: (bx0 + bx1) * 0.5,
+          cy: (by0 + by1) * 0.5,
+          bw: bx1 - bx0 + 1,
+          bh: by1 - by0 + 1,
+          color: [Math.round(sumR / bt), Math.round(sumG / bt), Math.round(sumB / bt)],
+        });
+      }
+    }
+
+    // 匹配左右对称竖椭圆豆豆眼
+    const faceW = Math.max(1, maxX - minX);
+    const eyeCandidates = blobs.filter((b) =>
+      !b.touchesFaceRim &&
+      b.bw >= faceW * 0.04 && b.bw <= faceW * 0.22 &&
+      b.bh / Math.max(1, b.bw) >= 1.05 && b.bh / Math.max(1, b.bw) <= 2.8
+    );
+
+    let leftEye = null, rightEye = null;
+    const faceMidX = (minX + maxX) * 0.5;
+    for (let i = 0; i < eyeCandidates.length; i++) {
+      for (let j = i + 1; j < eyeCandidates.length; j++) {
+        const a = eyeCandidates[i], b = eyeCandidates[j];
+        const L = a.cx < b.cx ? a : b;
+        const R = a.cx < b.cx ? b : a;
+        if (L.cx < faceMidX && R.cx > faceMidX && Math.abs(L.cy - R.cy) < faceW * 0.06) {
+          leftEye = L;
+          rightEye = R;
+          break;
+        }
+      }
+    }
+
+    // 生成 100% 干净的无眼无杂点瓷白团子脸副本（保留腮红）
+    const cleanedFace = new Uint8ClampedArray(data);
+    const toErase = blobs.filter((b) =>
+      b === leftEye || b === rightEye || (!b.touchesFaceRim && b.area < Math.max(24, w * 0.0005 * h))
+    );
+    for (const blob of toErase) {
+      for (const p of blob.pixels) {
+        cleanedFace[p * 4] = seedR;
+        cleanedFace[p * 4 + 1] = seedG;
+        cleanedFace[p * 4 + 2] = seedB;
+        cleanedFace[p * 4 + 3] = 255;
+      }
+    }
+
+    return {
+      skinColor: [seedR, seedG, seedB],
+      faceBox: { minX, minY, maxX, maxY, width: faceW, height: maxY - minY },
+      eyesDetected: Boolean(leftEye && rightEye),
+      eyesMeta: (leftEye && rightEye) ? {
+        L: [leftEye.cx / w, leftEye.cy / h],
+        R: [rightEye.cx / w, rightEye.cy / h],
+        gap: (rightEye.cx - leftEye.cx) / w,
+        w: ((leftEye.bw + rightEye.bw) * 0.5) / w,
+        h: ((leftEye.bh + rightEye.bh) * 0.5) / h,
+        color: leftEye.color,
+      } : null,
+      cleanedFaceData: cleanedFace,
+    };
+  }
+
+  /**
+   * Phase 11: 浏览器端角色包高保真瘦身 — 将内嵌 data:image/png 图层重编码为 data:image/webp
+   * （face/eyes 0.96、frontExtra 0.92、flat 0.86、其余 0.90）。仅当浏览器支持 webp 编码且
+   * 压缩后确实更小时才替换，否则无损保留原 PNG；100% 兼容 'data:image/' Schema 断言。
+   */
+  async function compressPackLayersWebp(pack, opts = {}) {
+    if (!pack || !pack.layers || typeof document === 'undefined') return pack;
+    const LAYER_QUALITY = {
+      face: opts.faceQuality ?? 0.96,
+      eyes: opts.eyesQuality ?? 0.96,
+      hair: opts.defaultQuality ?? 0.90,
+      back: opts.defaultQuality ?? 0.90,
+      backExtra: opts.defaultQuality ?? 0.90,
+      frontExtra: opts.defaultQuality ?? 0.92,
+      flat: 0.86,
+    };
+
+    const outLayers = { ...pack.layers };
+    for (const [key, dataUrl] of Object.entries(outLayers)) {
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png')) continue;
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = dataUrl;
+      });
+      const cvs = document.createElement('canvas');
+      cvs.width = img.naturalWidth || img.width;
+      cvs.height = img.naturalHeight || img.height;
+      const ctx = cvs.getContext('2d');
+      ctx.clearRect(0, 0, cvs.width, cvs.height);
+      ctx.drawImage(img, 0, 0);
+      const q = LAYER_QUALITY[key] ?? 0.90;
+      const webpUrl = cvs.toDataURL('image/webp', q);
+      // 仅当浏览器支持 image/webp 编码且压缩后确实更小时替换，否则无损保留原 PNG
+      if (webpUrl.startsWith('data:image/webp') && webpUrl.length < dataUrl.length * 0.95) {
+        outLayers[key] = webpUrl;
+      }
+    }
+    return { ...pack, layers: outLayers };
+  }
+
   window.AvatarMaker = {
     build,
     edtBleed,
     multiToneGrow,
     applyWuwaPreset,
+    extractChibiMouthlessFeatures,
+    compressPackLayersWebp,
     prompts: window.AVATAR_PROMPTS,
     // shared image/geometry toolkit used by avatar-layers.js
     _lib: {
