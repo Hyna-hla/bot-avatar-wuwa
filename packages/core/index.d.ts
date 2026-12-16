@@ -92,6 +92,10 @@ export interface AvatarClip {
 }
 
 export interface BotAvatarElement extends HTMLElement {
+  /** Frame cap for the first data-direct-webgl surface. Zero follows the display. */
+  maxFps?: number;
+  /** Pause animation and blink scheduling while the host is inactive. */
+  setSuspended(value: boolean): void;
   /** Rig id: a built-in one ('rin') or one registered with BotAvatar.define(). */
   rig: string | null;
   /** URL of a pack .json (fetched once, shared by every element using it). */

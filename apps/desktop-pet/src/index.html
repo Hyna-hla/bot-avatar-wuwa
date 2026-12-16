@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; connect-src 'self' http://127.0.0.1:9880; base-uri 'none'; form-action 'none'" />
   <title>WuWa Desktop Pet</title>
   <style>
     :root {
@@ -51,21 +52,25 @@
     }
     #bubble {
       position: absolute;
-      top: 10px;
+      top: 8px;
       left: 50%;
       transform: translateX(-50%) translateY(6px) scale(0.96);
-      max-width: 92%;
-      padding: 6px 13px;
-      border-radius: 999px;
-      background: rgba(14, 18, 30, 0.88);
+      max-width: 86%;
+      padding: 8px 14px;
+      border-radius: 14px;
+      background: rgba(14, 18, 30, 0.90);
       border: 1px solid rgba(140, 226, 255, 0.40);
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
       color: #f4f8ff;
       font-size: 12.5px;
-      line-height: 1.35;
-      white-space: nowrap;
+      line-height: 1.45;
+      text-align: center;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
       overflow: hidden;
-      text-overflow: ellipsis;
       pointer-events: none;
       opacity: 0;
       transition:
@@ -162,6 +167,11 @@
     #hud.visible {
       display: inline-flex;
     }
+    #stage.chat-open #hud,
+    #stage.chat-open #quickDock {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
     /* Phase 8: 悬停 Dock 时在 HUD 胶囊右侧浮现的微缩波片扣减按钮 */
     #wpQuick {
       display: none;
@@ -241,6 +251,199 @@
     .chat-capsule button:hover {
       background: rgba(135, 224, 255, 0.4);
     }
+    /* Phase 20: 对话记录面板 — 打开胶囊时从上方展开的毛玻璃聊天记录 */
+    .chat-panel {
+      position: absolute;
+      bottom: 44px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px) scale(0.98);
+      width: min(322px, 94%);
+      height: 55%;
+      max-height: 238px;
+      min-height: 118px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
+      background: rgba(11, 17, 30, 0.88);
+      border: 1px solid rgba(135, 224, 255, 0.34);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.46);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      z-index: 28;
+      overflow: hidden;
+    }
+    .chat-panel.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+    .chat-head {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px 6px 11px;
+      border-bottom: 1px solid rgba(135, 200, 255, 0.14);
+    }
+    .chat-who {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      font-size: 11.5px;
+      color: #eaf7ff;
+      font-weight: 700;
+    }
+    .chat-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: none;
+      background: linear-gradient(135deg, #7fe3ff, #ffd08a);
+      box-shadow: 0 0 8px rgba(127, 227, 255, 0.6);
+    }
+    #chatTitle {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chat-who small {
+      color: #7f9cbd;
+      font-size: 10px;
+      font-weight: 400;
+      white-space: nowrap;
+    }
+    .chat-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+    .chat-tool {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 999px;
+      background: rgba(135, 224, 255, 0.10);
+      color: #b9dcf5;
+      font-size: 10.5px;
+      line-height: 22px;
+      cursor: pointer;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .chat-tool:hover {
+      background: rgba(135, 224, 255, 0.28);
+      color: #ffffff;
+    }
+    .chat-log {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(135, 224, 255, 0.34) transparent;
+    }
+    .chat-log::-webkit-scrollbar {
+      width: 5px;
+    }
+    .chat-log::-webkit-scrollbar-thumb {
+      background: rgba(135, 224, 255, 0.30);
+      border-radius: 5px;
+    }
+    .chat-empty {
+      margin: auto;
+      padding: 6px 4px;
+      text-align: center;
+      color: #7f9cbd;
+      font-size: 11px;
+      line-height: 1.6;
+    }
+    .msg {
+      max-width: 86%;
+      padding: 5px 9px;
+      border-radius: 12px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      user-select: text;
+      flex: none;
+    }
+    .msg.pet {
+      align-self: flex-start;
+      background: rgba(38, 78, 108, 0.74);
+      border: 1px solid rgba(135, 224, 255, 0.28);
+      border-bottom-left-radius: 4px;
+      color: #eaf7ff;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: rgba(92, 74, 36, 0.78);
+      border: 1px solid rgba(255, 214, 138, 0.32);
+      border-bottom-right-radius: 4px;
+      color: #fff4de;
+    }
+    .msg.sys {
+      align-self: center;
+      max-width: 94%;
+      background: rgba(110, 34, 44, 0.55);
+      border: 1px solid rgba(255, 130, 130, 0.30);
+      color: #ffdada;
+      font-size: 10.5px;
+    }
+    .msg.thinking {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #9fc7e3;
+    }
+    .msg.thinking i {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+      animation: think-bounce 1s infinite ease-in-out;
+    }
+    .msg.thinking i:nth-child(2) { animation-delay: 0.15s; }
+    .msg.thinking i:nth-child(3) { animation-delay: 0.3s; }
+    @keyframes think-bounce {
+      0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+      30% { transform: translateY(-3px); opacity: 1; }
+    }
+    .chat-chips {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px 7px;
+      border-top: 1px solid rgba(135, 200, 255, 0.12);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .chat-chips::-webkit-scrollbar { display: none; }
+    .chip {
+      flex: none;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(135, 224, 255, 0.26);
+      background: rgba(135, 224, 255, 0.08);
+      color: #b9dcf5;
+      font-size: 10.5px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .chip:hover {
+      background: rgba(135, 224, 255, 0.24);
+      color: #ffffff;
+    }
     /* Q 版漫符粒子层：头顶飘出的表情粒子，纯 CSS 动画驱动，零额外 RAF */
     #emote-layer {
       position: absolute;
@@ -296,7 +499,7 @@
 <body>
   <div id="stage">
     <div id="bubble"></div>
-    <bot-avatar id="pet" blink="auto"></bot-avatar>
+    <bot-avatar id="pet" data-direct-webgl blink="auto"></bot-avatar>
     <div id="hud"><span id="hudText"></span><span id="wpQuick"><button type="button" class="wp-mini" id="wpMinus40" title="刚刷完声骸本 -40">-40</button><button type="button" class="wp-mini" id="wpMinus60" title="刚打完无音区/周本 -60">-60</button></span></div>
     <div id="quickDock" aria-label="快捷交互栏">
       <button class="dock-btn" data-nav="-1" title="上一位共鸣者">‹</button>
@@ -311,6 +514,25 @@
       <button class="dock-btn" id="dockChat" title="AI 共鸣对话 (Alt+Space)">💬</button>
       <button class="dock-btn" id="dockMenu" title="更多设置与波片追踪">☰</button>
     </div>
+    <section id="chatPanel" class="chat-panel" aria-label="共鸣对话记录">
+      <header class="chat-head">
+        <div class="chat-who">
+          <span class="chat-dot"></span>
+          <span id="chatTitle">共鸣者</span>
+          <small>本地共鸣链路</small>
+        </div>
+        <div class="chat-tools">
+          <button type="button" id="chatSettings" class="chat-tool" title="打开控制中心">⚙ 设置</button>
+          <button type="button" id="chatClear" class="chat-tool" title="清空对话与上下文">清空</button>
+        </div>
+      </header>
+      <div id="chatLog" class="chat-log"></div>
+      <div id="chatChips" class="chat-chips">
+        <button type="button" class="chip" data-say="今天陪我聊聊天吧！">聊聊天</button>
+        <button type="button" class="chip" data-say="给我打打气！">求鼓励</button>
+        <button type="button" class="chip" data-say="我现在该清体力吗？">清体力</button>
+      </div>
+    </section>
     <form id="chat-capsule" class="chat-capsule">
       <input type="text" id="chatInput" placeholder="和团子聊聊… (Enter发送)" autocomplete="off" />
       <button type="submit" id="chatSend">➤</button>
@@ -319,699 +541,8 @@
   </div>
 
   <script src="../vendor/bot-avatar.js"></script>
-  <script>
-    (() => {
-      const pet = document.getElementById('pet');
-      const stage = document.getElementById('stage');
-      const bubble = document.getElementById('bubble');
-      const hud = document.getElementById('hud');
-      const quickDock = document.getElementById('quickDock');
-      const dockMenu = document.getElementById('dockMenu');
-      const loadedPacks = new Set();
-
-      pet.unbindTracking?.();
-
-      let currentState = {
-        character: 'aemeath',
-        size: 220,
-        followCursor: true,
-        lockedClickThrough: false,
-      };
-
-      const REACTIONS = [
-        { clip: 'wink', lines: ['眨眨眼~ 收到我的信号了吗？', '哼哼，默契满分~ 😉'] },
-        { clip: 'starry', lines: ['共鸣频率上升中！✦', '发现好东西啦！', '眼睛亮晶晶~'] },
-        { clip: 'happy', lines: ['今天也很开心！', '收到你的信号啦~ ♪'] },
-        { clip: 'cheer', lines: ['为你加油打气~ ♪', '冲呀漂泊者！', '状态满格！'] },
-        { clip: 'greet', lines: ['你好呀漂泊者！', '随时听候调遣~'] },
-        { clip: 'curious', lines: ['嗯？怎么啦？', '歪头盯——'] },
-        { clip: 'shy', lines: ['呜…别一直盯着看啦…', '有点不好意思呢…'] },
-        { clip: 'surprised', lines: ['哇！发现声匣了吗？！', '精神一振！'] },
-        { clip: 'doze', lines: ['呼…差点睡着了…', '唔…我没打瞌睡哦！'] },
-        { clip: 'angry', lines: ['别戳太多下啦！', '哼！(鼓脸)'] },
-      ];
-      let reactionIdx = 0;
-      let toastTimer = 0;
-      let dockHideTimer = 0;
-      let dockVisible = false;
-
-      // Q 版漫符粒子：摸头💖 / 单击随机 / 摇晃💫 / 瞌睡💤 / 应援❗（纯 CSS 动画，上限 6 颗）
-      const emoteLayer = document.getElementById('emote-layer');
-      const EMOTE_GLYPHS = { happy: '💖', love: '💕', dizzy: '💫', sleepy: '💤', alert: '❗', question: '❓', sweat: '💧', angry: '💢', butterfly: '🦋' };
-      function spawnEmote(kind, x, y) {
-        const glyph = EMOTE_GLYPHS[kind] || EMOTE_GLYPHS.happy;
-        if (emoteLayer.childElementCount >= 6) emoteLayer.firstElementChild.remove();
-        const box = pet.getBoundingClientRect();
-        const px = typeof x === 'number' ? x : box.left + box.width * 0.5;
-        const py = typeof y === 'number' ? y : box.top + box.height * 0.18;
-        const el = document.createElement('span');
-        el.className = 'emote';
-        el.textContent = glyph;
-        el.style.left = `${px}px`;
-        el.style.top = `${py}px`;
-        el.style.setProperty('--tilt', `${(Math.random() * 28 - 14).toFixed(1)}deg`);
-        el.addEventListener('animationend', () => el.remove(), { once: true });
-        emoteLayer.appendChild(el);
-      }
-
-      function showToast(text, duration = 2400) {
-        if (!text) return;
-        bubble.textContent = text;
-        bubble.classList.add('visible');
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => bubble.classList.remove('visible'), duration);
-        speakLocalOffline(text);
-      }
-
-      // Phase 17: 纯本地离线语音（off / system 离线 TTS / sovits 127.0.0.1:9880）+ RMS 包络软弹
-      let ttsRmsRaf = 0;
-
-      function stopVoiceBounce() {
-        if (ttsRmsRaf) {
-          cancelAnimationFrame(ttsRmsRaf);
-          ttsRmsRaf = 0;
-        }
-        pet?.setVoiceAmplitude?.(0);
-      }
-
-      async function speakLocalOffline(rawText) {
-        const mode = localStorage.getItem('wuwa_local_tts_mode') || 'off';
-        const clean = String(rawText || '').replace(/^\[[^\]]+\]\s*/, '').trim();
-        if (mode === 'off' || !clean) return;
-
-        stopVoiceBounce();
-
-        // 模式 A：连接本机离线运行的 GPT-SoVITS (127.0.0.1:9880)，用 Web Audio 提取真实 RMS 包络驱动果冻软弹
-        if (mode === 'sovits') {
-          try {
-            const url = `http://127.0.0.1:9880/?text=${encodeURIComponent(clean)}&text_language=zh`;
-            const res = await fetch(url);
-            if (!res.ok) return;
-            const arrBuf = await res.arrayBuffer();
-            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-            if (!audioCtx) audioCtx = new AudioContextClass();
-            if (audioCtx.state === 'suspended') await audioCtx.resume();
-
-            const audioBuf = await audioCtx.decodeAudioData(arrBuf);
-            const source = audioCtx.createBufferSource();
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            const pcm = new Uint8Array(analyser.fftSize);
-
-            source.buffer = audioBuf;
-            source.connect(analyser);
-            analyser.connect(audioCtx.destination);
-
-            const pumpEnvelope = () => {
-              analyser.getByteTimeDomainData(pcm);
-              let sumSq = 0;
-              for (let i = 0; i < pcm.length; i++) {
-                const norm = (pcm[i] - 128) / 128;
-                sumSq += norm * norm;
-              }
-              const rms = Math.sqrt(sumSq / pcm.length);
-              pet?.setVoiceAmplitude?.(Math.min(1, rms * 4.2));
-              ttsRmsRaf = requestAnimationFrame(pumpEnvelope);
-            };
-
-            source.onended = () => stopVoiceBounce();
-            source.start(0);
-            pumpEnvelope();
-            return;
-          } catch {
-            stopVoiceBounce();
-            return;
-          }
-        }
-
-        // 模式 B：零安装的操作系统本地离线 SpeechSynthesis（严格筛选 voice.localService === true）
-        if (mode === 'system' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(clean);
-          const localVoices = window.speechSynthesis.getVoices().filter((v) => v.localService && /zh|cmn/i.test(v.lang));
-          if (localVoices.length > 0) utter.voice = localVoices[0];
-          utter.rate = 1.05;
-          utter.pitch = 1.18;
-
-          const startAt = performance.now();
-          const synthPulse = () => {
-            const t = (performance.now() - startAt) * 0.018;
-            // 模拟中文音节断句包络微弹，播完立刻在 onend 彻底停止循环
-            const env = Math.max(0, Math.sin(t) * Math.sin(t * 0.37)) * 0.72;
-            pet?.setVoiceAmplitude?.(env);
-            ttsRmsRaf = requestAnimationFrame(synthPulse);
-          };
-          utter.onstart = () => synthPulse();
-          utter.onend = () => stopVoiceBounce();
-          utter.onerror = () => stopVoiceBounce();
-          window.speechSynthesis.speak(utter);
-        }
-      }
-
-      // Phase 9: 零音频文件 Web Audio 合成「啵唧」水滴音 + 连戳彩蛋状态机
-      let audioCtx = null;
-      let pokeCombo = 0;
-      let lastPokeAt = 0;
-
-      function playMochiBloop(combo = 1) {
-        if (localStorage.getItem('wuwa_sfx_mute') === '1') return;
-        try {
-          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-          if (!AudioContextClass) return;
-          if (!audioCtx) audioCtx = new AudioContextClass();
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-
-          const now = audioCtx.currentTime;
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          // 连击越高音调越清脆上扬，封顶 12 连击防刺耳
-          const baseFreq = 340 + Math.min(12, combo) * 28;
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(baseFreq, now);
-          osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.75, now + 0.085);
-
-          gain.gain.setValueAtTime(0.001, now);
-          gain.gain.linearRampToValueAtTime(0.11, now + 0.012);
-          gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
-
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start(now);
-          osc.stop(now + 0.12);
-        } catch {
-          // 无声卡环境安全忽略
-        }
-      }
-
-      function handleMochiClickCombo() {
-        const now = performance.now();
-        pokeCombo = (now - lastPokeAt < 1400) ? (pokeCombo + 1) : 1;
-        lastPokeAt = now;
-        playMochiBloop(pokeCombo);
-
-        if (pokeCombo >= 10 && pokeCombo % 5 === 0) {
-          pet.play?.('angry');
-          pet.poke?.(0.22);
-          if (typeof spawnEmote === 'function') spawnEmote('angry');
-          showToast('呜…脸颊要被你戳扁啦！', 2200);
-          return true; // 已接管高连击彩蛋反应
-        }
-        if (pokeCombo === 5) {
-          pet.play?.('shy');
-          pet.poke?.(0.16);
-          if (typeof spawnEmote === 'function') spawnEmote('happy');
-          showToast('怎、怎么一直戳我呀…', 2200);
-          return true;
-        }
-        return false;
-      }
-
-      function setDockVisible(show) {
-        clearTimeout(dockHideTimer);
-        if (show) {
-          if (!dockVisible) {
-            dockVisible = true;
-            quickDock.classList.add('visible');
-          }
-        } else if (dockVisible) {
-          dockHideTimer = setTimeout(() => {
-            dockVisible = false;
-            quickDock.classList.remove('visible');
-          }, 380);
-        }
-        hud.classList.toggle('dock-hover', Boolean(show) && Number(currentState.waveplateSyncedAt) > 0);
-        if (window.petAPI && typeof window.petAPI.setDockHover === 'function') {
-          window.petAPI.setDockHover(Boolean(show));
-        }
-      }
-
-      async function ensureCharacterLoaded(id) {
-        if (!loadedPacks.has(id)) {
-          const pack = await window.petAPI.loadPack(id);
-          window.BotAvatar.define(id, pack);
-          loadedPacks.add(id);
-        }
-        if (pet.getAttribute('rig') !== id) {
-          pet.setAttribute('rig', id);
-        }
-        cachedAlphaMask = null;
-        requestAnimationFrame(() => setTimeout(bakeAlphaMask64, 60));
-      }
-
-      function isPointInDock(clientX, clientY) {
-        if (chatOpen) {
-          const cr = chatCapsule.getBoundingClientRect();
-          if (clientX >= cr.left - 4 && clientX <= cr.right + 4 && clientY >= cr.top - 6 && clientY <= cr.bottom + 4) return true;
-        }
-        if (!dockVisible) return false;
-        const r = quickDock.getBoundingClientRect();
-        return clientX >= r.left - 4 && clientX <= r.right + 4 && clientY >= r.top - 6 && clientY <= r.bottom + 4;
-      }
-
-      // 64x64 预计算 Alpha 命中掩码（长度 4096 的 Uint8Array，1 表示不透明实体，0 表示透明穿透）
-      let cachedAlphaMask = null;
-      const MASK_DIM = 64;
-      const maskOffscreen = document.createElement('canvas');
-      maskOffscreen.width = MASK_DIM;
-      maskOffscreen.height = MASK_DIM;
-      const maskCtx = maskOffscreen.getContext('2d', { willReadFrequently: true });
-
-      function bakeAlphaMask64() {
-        const srcCanvas = pet.canvas || (pet.shadowRoot && pet.shadowRoot.querySelector('canvas'));
-        if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return;
-        maskCtx.clearRect(0, 0, MASK_DIM, MASK_DIM);
-        maskCtx.drawImage(srcCanvas, 0, 0, MASK_DIM, MASK_DIM);
-        const raw = maskCtx.getImageData(0, 0, MASK_DIM, MASK_DIM).data;
-        const rawGrid = new Uint8Array(MASK_DIM * MASK_DIM);
-        let opaqueCount = 0;
-        for (let i = 0; i < MASK_DIM * MASK_DIM; i++) {
-          if (raw[i * 4 + 3] >= 22) {
-            rawGrid[i] = 1;
-            opaqueCount++;
-          }
-        }
-        // 若首帧尚未渲染完成（全透明），稍后重试一次，避免烘焙出空掩码
-        if (opaqueCount < 32) {
-          setTimeout(bakeAlphaMask64, 120);
-          return;
-        }
-        // 做 1 格邻域膨胀（3x3 Dilation），保证边缘细发丝、蝶翼尖端与轻微转头视差下依然 100% 顺手点中
-        const dilated = new Uint8Array(MASK_DIM * MASK_DIM);
-        for (let y = 0; y < MASK_DIM; y++) {
-          for (let x = 0; x < MASK_DIM; x++) {
-            let hit = 0;
-            for (let dy = -1; dy <= 1 && !hit; dy++) {
-              const ny = y + dy;
-              if (ny < 0 || ny >= MASK_DIM) continue;
-              for (let dx = -1; dx <= 1; dx++) {
-                const nx = x + dx;
-                if (nx >= 0 && nx < MASK_DIM && rawGrid[ny * MASK_DIM + nx]) {
-                  hit = 1;
-                  break;
-                }
-              }
-            }
-            dilated[y * MASK_DIM + x] = hit;
-          }
-        }
-        cachedAlphaMask = dilated;
-        if (window.petAPI && typeof window.petAPI.sendAlphaMask === 'function') {
-          window.petAPI.sendAlphaMask(Array.from(dilated));
-        }
-      }
-
-      // Exact O(1) pixel-level alpha hit-test on <bot-avatar>'s internal 2D display canvas + Quick Dock rect
-      function isOpaquePixelAt(clientX, clientY) {
-        if (isPointInDock(clientX, clientY)) return true;
-        const cv = pet.canvas;
-        if (!cv || !cv.width || !cv.height) return false;
-        const rect = cv.getBoundingClientRect();
-        if (!rect.width || !rect.height) return false;
-        if (
-          clientX < rect.left ||
-          clientX >= rect.right ||
-          clientY < rect.top ||
-          clientY >= rect.bottom
-        ) {
-          return false;
-        }
-        const normX = (clientX - rect.left) / rect.width;
-        const normY = (clientY - rect.top) / rect.height;
-
-        // 优先走纯 CPU O(1) 内存掩码查表，叠加当前头部偏航/俯仰的粗略视差补偿，零 GPU 显存回读
-        if (cachedAlphaMask) {
-          const yawShift = typeof pet.yaw === 'number' ? pet.yaw * 0.0075 : 0;
-          const pitchShift = typeof pet.pitch === 'number' ? pet.pitch * 0.0065 : 0;
-          const gx = Math.max(0, Math.min(MASK_DIM - 1, Math.floor((normX - yawShift) * MASK_DIM)));
-          const gy = Math.max(0, Math.min(MASK_DIM - 1, Math.floor((normY - pitchShift) * MASK_DIM)));
-          return cachedAlphaMask[gy * MASK_DIM + gx] === 1;
-        }
-
-        // 仅在首帧掩码尚未生成前的几十毫秒内回退单次 getImageData
-        const ctx = pet.ctx;
-        if (!ctx) return false;
-        const px = Math.floor(normX * cv.width);
-        const py = Math.floor(normY * cv.height);
-        if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return false;
-        try {
-          return ctx.getImageData(px, py, 1, 1).data[3] >= 22;
-        } catch {
-          return false;
-        }
-      }
-
-      // Quick Dock button actions
-      quickDock.addEventListener('pointerdown', (e) => e.stopPropagation());
-      for (const btn of quickDock.querySelectorAll('[data-act]')) {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const act = btn.getAttribute('data-act');
-          pet.play?.(act);
-        });
-      }
-      for (const btn of quickDock.querySelectorAll('[data-nav]')) {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          window.petAPI.cycleCharacter(Number(btn.getAttribute('data-nav')));
-        });
-      }
-      dockMenu.addEventListener('click', (e) => {
-        e.stopPropagation();
-        window.petAPI.showContextMenu();
-      });
-
-      // Phase 7: AI 共鸣对话胶囊（毛玻璃输入条，Enter 发送，Esc 关闭）
-      const chatCapsule = document.getElementById('chat-capsule');
-      const chatInput = document.getElementById('chatInput');
-      const dockChat = document.getElementById('dockChat');
-      let chatOpen = false;
-      let chatBusy = false;
-
-      function toggleChatCapsule(force) {
-        chatOpen = typeof force === 'boolean' ? force : !chatOpen;
-        chatCapsule.classList.toggle('open', chatOpen);
-        if (chatOpen) {
-          setDockVisible(false);
-          window.petAPI.setHit(true);
-          chatInput.focus();
-        } else {
-          chatInput.blur();
-          window.petAPI.setDockHover(false);
-          window.petAPI.chatClosed?.();
-        }
-      }
-      dockChat.addEventListener('click', (e) => {
-        e.stopPropagation();
-        toggleChatCapsule(true);
-      });
-      chatCapsule.addEventListener('pointerdown', (e) => e.stopPropagation());
-      chatInput.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape') toggleChatCapsule(false);
-      });
-      chatCapsule.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const msg = chatInput.value.trim();
-        if (!msg || chatBusy) return;
-        chatBusy = true;
-        chatInput.value = '';
-        chatInput.placeholder = '共鸣信号传输中…';
-        try {
-          const res = await window.petAPI.askChat(msg);
-          if (res && !res.ok && res.error) showToast(res.error, 3600);
-        } catch {
-          showToast('共鸣链路中断，请检查本地模型服务', 2600);
-        } finally {
-          chatBusy = false;
-          chatInput.placeholder = '和团子聊聊… (Enter发送)';
-        }
-      });
-      window.petAPI.onToggleChat(() => toggleChatCapsule());
-
-      // Head-pat gesture
-      let lastPatX = null;
-      let lastPatDir = 0;
-      let patFlips = 0;
-      let lastPatTime = 0;
-
-      function checkHeadPat(x, y, hit) {
-        if (!hit || isPointInDock(x, y)) return;
-        const box = pet.getBoundingClientRect();
-        const relY = (y - box.top) / Math.max(1, box.height);
-        if (relY < 0.02 || relY > 0.42) return;
-        const now = performance.now();
-        if (now - lastPatTime > 700) {
-          patFlips = 0;
-          lastPatX = x;
-          lastPatDir = 0;
-        }
-        lastPatTime = now;
-        if (lastPatX != null) {
-          const dx = x - lastPatX;
-          if (Math.abs(dx) > 14) {
-            const dir = Math.sign(dx);
-            if (lastPatDir && dir !== lastPatDir) {
-              patFlips++;
-              if (patFlips >= 3) {
-                patFlips = 0;
-                pet.play?.('happy');
-                pet.poke?.(0.12);
-                spawnEmote('happy', x, y);
-                showToast('摸头成功~ (^ ^)', 2000);
-              }
-            }
-            lastPatDir = dir;
-            lastPatX = x;
-          }
-        } else {
-          lastPatX = x;
-        }
-      }
-
-      // Drag-and-drop routing: .json 渲染角色包 / .png & 酒馆角色卡 .json → 人设卡导入
-      function readFileAsBase64(file) {
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
-        });
-      }
-      window.addEventListener('dragover', (e) => e.preventDefault());
-      window.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        const file = e.dataTransfer?.files?.[0];
-        if (!file) return;
-        const lower = file.name.toLowerCase();
-        try {
-          if (lower.endsWith('.png')) {
-            const b64 = await readFileAsBase64(file);
-            const res = await window.petAPI.importCharaCard(file.name, b64);
-            if (res && !res.ok) showToast(res.error || '角色卡解析失败', 3200);
-            return;
-          }
-          if (!lower.endsWith('.json')) return;
-          const text = await file.text();
-          let parsed = null;
-          try { parsed = JSON.parse(text); } catch {}
-          const core = parsed && (parsed.data || parsed);
-          const isCharaCard = parsed && !(parsed.layers && parsed.layers.face) &&
-            (core?.description || core?.personality || core?.system_prompt);
-          if (isCharaCard) {
-            const b64 = await readFileAsBase64(file);
-            const res = await window.petAPI.importCharaCard(file.name, b64);
-            if (res && !res.ok) showToast(res.error || '角色卡解析失败', 3200);
-            return;
-          }
-          const res = await window.petAPI.importPackJson(file.name, text);
-          if (res?.id) loadedPacks.delete(res.id);
-        } catch {
-          showToast('角色包格式无效', 2200);
-        }
-      });
-
-      // Drag vs click + Double-click wink + Drag-Shake-to-Dizzy detection!
-      let pointerDownPos = null;
-      let didDrag = false;
-      let lastDragScreenX = null;
-      let lastDragDir = 0;
-      let dragShakeFlips = 0;
-      let lastTapTime = 0;
-      let singleTapTimer = 0;
-
-      window.addEventListener('pointerdown', (e) => {
-        if (isPointInDock(e.clientX, e.clientY)) return;
-        if (e.button === 2) {
-          window.petAPI.showContextMenu();
-          return;
-        }
-        if (e.button !== 0) return;
-        if (!isOpaquePixelAt(e.clientX, e.clientY)) return;
-        pointerDownPos = { x: e.screenX, y: e.screenY };
-        didDrag = false;
-        lastDragScreenX = e.screenX;
-        lastDragDir = 0;
-        dragShakeFlips = 0;
-        pet.classList.add('dragging');
-        window.petAPI.startDrag();
-      });
-
-      window.addEventListener('pointermove', (e) => {
-        if (!pointerDownPos) return;
-        if (Math.hypot(e.screenX - pointerDownPos.x, e.screenY - pointerDownPos.y) > 5) {
-          didDrag = true;
-        }
-        if (lastDragScreenX != null) {
-          const dx = e.screenX - lastDragScreenX;
-          if (Math.abs(dx) > 36) {
-            const dir = Math.sign(dx);
-            if (lastDragDir && dir !== lastDragDir) dragShakeFlips++;
-            lastDragDir = dir;
-            lastDragScreenX = e.screenX;
-          }
-        }
-      });
-
-      const endPointer = () => {
-        if (!pointerDownPos) return;
-        const wasTap = !didDrag;
-        const shookHard = didDrag && dragShakeFlips >= 4;
-        pointerDownPos = null;
-        didDrag = false;
-        dragShakeFlips = 0;
-        pet.classList.remove('dragging');
-        window.petAPI.stopDrag();
-
-        if (shookHard) {
-          pet.play?.('dizzy');
-          spawnEmote('dizzy');
-          showToast('呜哇…别晃啦，要转晕过去啦 (>_<)', 2600);
-          return;
-        }
-
-        if (wasTap) {
-          const now = performance.now();
-          if (now - lastTapTime < 260) {
-            clearTimeout(singleTapTimer);
-            lastTapTime = 0;
-            pet.play?.('wink');
-            spawnEmote('love');
-            showToast('啾咪~ 😉', 1900);
-          } else {
-            lastTapTime = now;
-            singleTapTimer = setTimeout(() => {
-              if (handleMochiClickCombo()) return;
-              const r = REACTIONS[reactionIdx % REACTIONS.length];
-              reactionIdx++;
-              pet.play?.(r.clip);
-              pet.poke?.(0.1);
-              spawnEmote(['happy', 'love', 'question'][Math.floor(Math.random() * 3)]);
-              const line = r.lines[Math.floor(Math.random() * r.lines.length)];
-              showToast(line, 2200);
-            }, 220);
-          }
-        }
-      };
-
-      window.addEventListener('pointerup', endPointer);
-      window.addEventListener('pointercancel', endPointer);
-
-      window.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        window.petAPI.showContextMenu();
-      });
-
-      window.addEventListener(
-        'wheel',
-        (e) => {
-          if (!e.altKey) return;
-          e.preventDefault();
-          window.petAPI.resizeStep(e.deltaY < 0 ? 1 : -1);
-        },
-        { passive: false },
-      );
-
-      let lastHitSent = null;
-      window.petAPI.onCursor(({ x, y, inside }) => {
-        if (pointerDownPos) return;
-        if (currentState.followCursor) {
-          pet.lookAt?.(x, y);
-        }
-        if (inside && !currentState.lockedClickThrough) {
-          const hit = isOpaquePixelAt(x, y);
-          if (hit) setDockVisible(true);
-          else setDockVisible(false);
-          if (hit !== lastHitSent) {
-            lastHitSent = hit;
-            window.petAPI.setHit(hit);
-          }
-          checkHeadPat(x, y, hit);
-        } else {
-          setDockVisible(false);
-          if (lastHitSent !== false) lastHitSent = false;
-        }
-      });
-
-      window.petAPI.onState(async (st) => {
-        currentState = st;
-        pet.style.width = `${st.size}px`;
-        stage.classList.toggle('ghost', Boolean(st.lockedClickThrough));
-        if (st.lockedClickThrough) setDockVisible(false);
-        if (!st.followCursor) pet.rest?.();
-        await ensureCharacterLoaded(st.character);
-        pet.resize?.();
-      });
-
-      window.petAPI.onHud(({ wpText, pomoText }) => {
-        const parts = [wpText, pomoText].filter(Boolean);
-        hudText.textContent = parts.join('  ·  ');
-        hud.classList.toggle('visible', parts.length > 0);
-      });
-
-      // Phase 8: HUD 快捷扣减波片（-40 声骸 / -60 无音区&周本）
-      const hudText = document.getElementById('hudText');
-      const wpQuick = document.getElementById('wpQuick');
-      wpQuick.addEventListener('pointerdown', (e) => e.stopPropagation());
-      document.getElementById('wpMinus40').addEventListener('click', (e) => {
-        e.stopPropagation();
-        window.petAPI.adjustWaveplate(-40);
-      });
-      document.getElementById('wpMinus60').addEventListener('click', (e) => {
-        e.stopPropagation();
-        window.petAPI.adjustWaveplate(-60);
-      });
-
-      window.petAPI.onPlayAction((clip) => {
-        if (typeof clip === 'string' && clip.startsWith('expr:')) {
-          pet.setAttribute('expression', clip.slice(5));
-          return;
-        }
-        if (clip === 'doze') {
-          spawnEmote('sleepy');
-        } else if (clip === 'cheer' || clip === 'surprised') {
-          pet.poke?.(0.16);
-          spawnEmote('alert');
-        }
-        pet.play?.(clip);
-      });
-
-      window.petAPI.onToast((msg) => {
-        showToast(msg, 2600);
-      });
-
-      // Phase 15: 双共鸣者贴贴对视（主副宠互看 ±14°，2.6s 后自然恢复自由视线）
-      window.petAPI.onBuddyResonance?.((info) => {
-        if (!info || !pet) return;
-        pet.setGaze?.(info.yaw || 0, info.pitch || 0);
-        if (info.clip) pet.play?.(info.clip);
-        pet.poke?.(0.14);
-        if (info.emote && typeof spawnEmote === 'function') spawnEmote(info.emote);
-        setTimeout(() => pet.rest?.(), 2600);
-      });
-
-      // 本地 AI 桥接总线命令：agent 状态 / 果冻戳 / 语音振幅包络
-      window.petAPI.onBridgeCmd((cmd) => {
-        if (!cmd || typeof cmd !== 'object') return;
-        if (cmd.type === 'agent') {
-          pet.setAgentState?.(cmd.state);
-          if (cmd.state === 'thinking') spawnEmote('question');
-        } else if (cmd.type === 'poke') {
-          pet.poke?.(cmd.strength);
-        } else if (cmd.type === 'voice') {
-          pet.setVoiceAmplitude?.(cmd.amp);
-        } else if (cmd.type === 'groove') {
-          pet.setGrooveBpm?.(cmd.bpm);
-        } else if (cmd.type === 'sfx-mute') {
-          localStorage.setItem('wuwa_sfx_mute', cmd.mute ? '1' : '0');
-        } else if (cmd.type === 'tts-mode') {
-          localStorage.setItem('wuwa_local_tts_mode', cmd.mode || 'off');
-          if (cmd.mode === 'off') {
-            window.speechSynthesis?.cancel();
-            stopVoiceBounce();
-          }
-        }
-      });
-    })();
-  </script>
+  <script src="./characters.js"></script>
+  <script src="./voice.js"></script>
+  <script src="./renderer.js"></script>
 </body>
 </html>

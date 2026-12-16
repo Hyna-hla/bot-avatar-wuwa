@@ -8,6 +8,7 @@ const {
   ipcMain,
   screen,
   globalShortcut,
+  powerMonitor,
   nativeImage,
   dialog,
   shell,
@@ -15,6 +16,12 @@ const {
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const {
+  sanitizeSettingsPatch,
+  validateLlmConfig,
+  normalizeLoopbackBaseUrl,
+  describePomodoro,
+} = require('./control.cjs');
 
 const BUILTIN_CHARACTERS = [
   { id: 'shorekeeper', name: '守岸人 (Shorekeeper)', greet: '我会一直在这里守望你。', builtin: true },
@@ -35,6 +42,18 @@ const SIZE_PRESETS = [
 
 const WAVEPLATE_MAX = 240;
 const WAVEPLATE_MS_PER_PT = 6 * 60 * 1000; // 6 minutes per Waveplate
+
+// Prefer the bundled package.json so dev runs, temp QA copies and packaged
+// builds all report the real pet version instead of Electron's own version.
+let cachedAppVersion;
+function appVersion() {
+  if (cachedAppVersion) return cachedAppVersion;
+  try {
+    cachedAppVersion = String(require('../package.json').version || '');
+  } catch {}
+  if (!cachedAppVersion) cachedAppVersion = app.getVersion();
+  return cachedAppVersion;
+}
 
 // Window span gives generous transparent bleed around wide halos, ribbons & horns so 0px ever clips
 const winSpanFor = (petSize) => Math.round(petSize * 1.92);
@@ -81,19 +100,17 @@ if (!gotLock) {
 
 let win = null;
 let tray = null;
-let cursorTimer = null;
 let dragTimer = null;
 let companionTimer = null;
 let pomodoroTickTimer = null;
-let isOpaqueHit = false;
-let lastIgnoreState = null;
 let dragOffset = null;
 let dragTarget = null; // 当前被拖拽的窗口（主宠 win 或副宠 buddyWin）
-let lastCursorX = null;
-let lastCursorY = null;
 let lastActivityAt = Date.now();
 let pomodoroEndsAt = 0;
+let pomodoroRestored = false;
 let customCharacters = [];
+let petHidden = false;
+const activeShortcuts = { chat: null, cycle: 'Ctrl+Shift+K', ghost: 'Ctrl+Shift+M', hide: 'Ctrl+Shift+H' };
 
 // Explicitly tell Windows 11 DWM to NEVER draw a 1px window border or corner frame around the transparent pet window!
 // Fast path: koffi FFI synchronous DwmSetWindowAttribute (<0.5ms, zero startup flash); fallback: original PowerShell P/Invoke.
@@ -150,10 +167,10 @@ function stripWin11DwmBorder(browserWin) {
       '}',
       '"@;',
       `$h = [IntPtr]::new([Int64]::Parse('${hwnd}'));`,
-      '$noBorder = [uint32]0xFFFFFFFE; [Win11Dwm]::DwmSetWindowAttribute($h, 34, [ref]$noBorder, 4) | Out-Null;',
+      '$noBorder = [uint32]4294967294; [Win11Dwm]::DwmSetWindowAttribute($h, 34, [ref]$noBorder, 4) | Out-Null;',
       '$noRound  = [uint32]1;          [Win11Dwm]::DwmSetWindowAttribute($h, 33, [ref]$noRound,  4) | Out-Null;',
       '$ncOff    = [uint32]1;          [Win11Dwm]::DwmSetWindowAttribute($h, 2,  [ref]$ncOff,    4) | Out-Null;',
-    ].join(' ');
+    ].join('\n');
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
@@ -199,6 +216,7 @@ function isPortableModeActive() {
 
 function enablePortableModeAndMigrate() {
   if (isPortableModeActive()) return;
+  settings.flush();
   const oldSettings = settingsPath();
   const oldPacks = customPacksDir();
   const targetRoot = getExeSiblingDataDir();
@@ -219,24 +237,23 @@ function enablePortableModeAndMigrate() {
   win?.webContents.send('pet:toast', '已切换为绿色便携模式，数据已迁移至程序同级 data 目录！');
 }
 
+function customMetadata(file, raw) {
+  if (!raw?.rig || !raw.layers?.face) throw new Error('不是有效的 BotAvatar 角色包 (.json)');
+  const slug = file.replace(/\.json$/i, '');
+  const id = slug.startsWith('custom-') ? slug : 'custom-' + slug;
+  const displayName = raw.name || slug.replace(/^custom-/, '');
+  return { id, file, name: '★ ' + displayName, greet: displayName + ' 就位，随时待命！', builtin: false };
+}
+
 function scanCustomCharacters() {
   const dir = customPacksDir();
   const list = [];
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+  for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.json'))) {
     try {
-      const raw = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-      if (!raw || !raw.rig || !raw.layers?.face) continue;
-      const slug = file.replace(/\.json$/i, '');
-      const id = slug.startsWith('custom-') ? slug : `custom-${slug}`;
-      const displayName = raw.name || slug.replace(/^custom-/, '');
-      list.push({
-        id,
-        file,
-        name: `★ ${displayName}`,
-        greet: `${displayName} 就位，随时待命！`,
-        builtin: false,
-      });
-    } catch {}
+      list.push(customMetadata(file, JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
+    } catch (error) {
+      console.warn('Skipping invalid character', file, error.message);
+    }
   }
   customCharacters = list;
 }
@@ -245,65 +262,10 @@ function allCharacters() {
   return [...BUILTIN_CHARACTERS, ...customCharacters];
 }
 
-function loadSettings() {
-  scanCustomCharacters();
-  const defaults = {
-    character: 'aemeath',
-    size: 220,
-    x: null,
-    y: null,
-    followCursor: true,
-    lockedClickThrough: false,
-    ambientIdle: true,
-    showHudPill: false,
-    waveplateBase: 0,
-    waveplateSyncedAt: 0,
-    waveplateNotifiedLevel: 0, // 0 = none, 180 = notified 180, 240 = notified full
-    bridgeEnabled: true,
-    bridgePort: 18765,
-    autoGhostInGame: true,
-    // 纯本地 AI 共鸣对话（第三批红线：默认端点即本机回环 Ollama，零云端依赖）
-    llmConfig: {
-      enabled: false,
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      apiKey: '',
-      model: 'qwen2.5:7b',
-    },
-    customPersonas: {}, // { [characterId]: { name, systemPrompt, greeting } }
-    grooveBpm: 0, // 🎵 听歌节拍律动（0 = 关闭，零待机 RAF 红线）
-    sfxMute: false, // 戳戳啵唧音效静音开关
-    ttsMode: 'off', // 🔊 离线语音：off | system | sovits（100% 本地，零云端）
-    buddy: {
-      enabled: false,
-      character: 'rover-female',
-      size: 200,
-      x: null,
-      y: null,
-    },
-    perchOnActiveWindow: false, // 🪟 Win32 窗口顶框栖息（仅 Windows + koffi 可用时显示开关）
-  };
-  try {
-    const raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
-    const merged = { ...defaults, ...raw };
-    if (!allCharacters().some((c) => c.id === merged.character)) merged.character = defaults.character;
-    if (typeof merged.size !== 'number' || merged.size < 120 || merged.size > 480) merged.size = 220;
-    return merged;
-  } catch {
-    return defaults;
-  }
-}
-
 let state = null;
-let saveDebounce = null;
-function saveSettings() {
-  if (!state) return;
-  clearTimeout(saveDebounce);
-  saveDebounce = setTimeout(() => {
-    try {
-      fs.writeFileSync(settingsPath(), JSON.stringify(state, null, 2));
-    } catch {}
-  }, 150);
-}
+const { createSettingsStore, normalizeSettings } = require('./settings.cjs');
+const settings = createSettingsStore(settingsPath, () => state);
+const saveSettings = settings.schedule;
 
 function computeWaveplates() {
   if (!state || !state.waveplateSyncedAt) {
@@ -387,44 +349,65 @@ function startPomodoro(minutes) {
   clearInterval(pomodoroTickTimer);
   if (!minutes || minutes <= 0) {
     pomodoroEndsAt = 0;
+    if (state) {
+      state.pomodoroEndsAt = 0;
+      saveSettings();
+    }
     pushHudToRenderer();
     rebuildTrayMenu();
     win?.webContents.send('pet:toast', '已结束专注计时');
     return;
   }
   pomodoroEndsAt = Date.now() + minutes * 60 * 1000;
+  state.pomodoroEndsAt = pomodoroEndsAt;
+  saveSettings();
   pushHudToRenderer();
   rebuildTrayMenu();
   win?.webContents.send('pet:play', 'nod');
   win?.webContents.send('pet:toast', `开启 ${minutes} 分钟索拉里斯专注陪伴~`);
-  pomodoroTickTimer = setInterval(() => {
-    if (!pomodoroEndsAt) {
-      clearInterval(pomodoroTickTimer);
-      return;
+  pomodoroTickTimer = setInterval(tickPomodoro, 1000);
+}
+
+function tickPomodoro() {
+  if (pomodoroEndsAt && Date.now() >= pomodoroEndsAt) {
+    pomodoroEndsAt = 0;
+    clearInterval(pomodoroTickTimer);
+    if (state) {
+      state.pomodoroEndsAt = 0;
+      saveSettings();
     }
-    if (Date.now() >= pomodoroEndsAt) {
-      pomodoroEndsAt = 0;
-      clearInterval(pomodoroTickTimer);
-      pushHudToRenderer();
-      rebuildTrayMenu();
-      win?.webContents.send('pet:play', 'cheer');
-      win?.webContents.send('pet:toast', '专注完成！辛苦啦漂泊者，站起来休息一下吧~ ♪');
-      return;
-    }
+    rebuildTrayMenu();
+    win?.webContents.send('pet:play', 'cheer');
+    win?.webContents.send('pet:toast', '专注完成！辛苦啦漂泊者，站起来休息一下吧~ ♪');
+  }
+  pushHudToRenderer();
+}
+
+// Resume a timer persisted before the app was closed. Wall-clock deadlines keep
+// counting through lock/sleep, so only an already-finished timer needs a notice.
+function restorePomodoro() {
+  if (!state || pomodoroRestored) return;
+  pomodoroRestored = true;
+  const stored = Number(state.pomodoroEndsAt) || 0;
+  if (stored > Date.now()) {
+    pomodoroEndsAt = stored;
+    clearInterval(pomodoroTickTimer);
+    pomodoroTickTimer = setInterval(tickPomodoro, 1000);
     pushHudToRenderer();
-  }, 1000);
+    rebuildTrayMenu();
+    win?.webContents.send('pet:toast', '欢迎回来，专注计时继续中~');
+  } else if (stored > 0) {
+    state.pomodoroEndsAt = 0;
+    saveSettings();
+    win?.webContents.send('pet:toast', '上次的专注计时已经结束啦，辛苦漂泊者~');
+  }
 }
 
 function pushHudToRenderer() {
   if (!win || win.isDestroyed() || !state) return;
   const wp = computeWaveplates();
-  let pomoText = '';
-  if (pomodoroEndsAt > Date.now()) {
-    const remSec = Math.max(0, Math.ceil((pomodoroEndsAt - Date.now()) / 1000));
-    const m = String(Math.floor(remSec / 60)).padStart(2, '0');
-    const s = String(remSec % 60).padStart(2, '0');
-    pomoText = `⏱ ${m}:${s}`;
-  }
+  const pomo = describePomodoro(pomodoroEndsAt);
+  const pomoText = pomo.active ? `⏱ ${pomo.text}` : '';
   const wpText = state.showHudPill && wp.active ? `⚡ ${wp.current}/240` : '';
   win.webContents.send('pet:hud', { wpText, pomoText });
 }
@@ -437,8 +420,14 @@ function pushHudToRenderer() {
 const http = require('node:http');
 let bridgeServer = null;
 let gameRunning = false;
-let gameCheckTimer = null;
-let preGameGhost = null;
+const { createGameWatch } = require('./game-watch.cjs');
+const gameWatch = createGameWatch(setGameRunning);
+const pauses = new Set();
+// Temporary game mode must never overwrite the saved user preference.
+let gameGhostOverride = null;
+function isGhost() {
+  return gameGhostOverride ?? state.lockedClickThrough;
+}
 
 const EMOTION_MAP = {
   happy: { clip: 'happy', agent: 'idle' },
@@ -460,34 +449,43 @@ const EMOTION_MAP = {
   curious: { clip: 'curious', agent: 'idle' },
 };
 
-function dispatchBridgeCommand(cmd) {
-  if (!win || win.isDestroyed() || !state || !cmd || typeof cmd !== 'object') return;
+function dispatchBridgeCommand(cmd, target = win) {
+  if (!target || target.isDestroyed() || !state || !cmd || typeof cmd !== 'object') return;
   const emotion = typeof cmd.emotion === 'string' ? cmd.emotion.toLowerCase().trim() : '';
   const mapped = EMOTION_MAP[emotion];
   const clip = typeof cmd.clip === 'string' && cmd.clip ? cmd.clip : mapped?.clip || null;
   const agent = mapped?.agent || (typeof cmd.agent === 'string' ? cmd.agent : null);
   if (agent === 'idle' || agent === 'thinking' || agent === 'speaking') {
-    win.webContents.send('pet:bridge-cmd', { type: 'agent', state: agent });
+    target.webContents.send('pet:bridge-cmd', { type: 'agent', state: agent });
   }
-  if (clip) win.webContents.send('pet:play', clip);
+  if (clip) target.webContents.send('pet:play', clip);
   const sayText = typeof cmd.say === 'string' && cmd.say.trim() ? cmd.say : typeof cmd.text === 'string' ? cmd.text : '';
-  if (sayText.trim()) win.webContents.send('pet:toast', sayText.trim().slice(0, 120));
+  if (sayText.trim()) target.webContents.send('pet:toast', sayText.trim().slice(0, 120));
   if (typeof cmd.poke === 'number' && cmd.poke > 0) {
-    win.webContents.send('pet:bridge-cmd', { type: 'poke', strength: Math.min(0.3, cmd.poke) });
+    target.webContents.send('pet:bridge-cmd', { type: 'poke', strength: Math.min(0.3, cmd.poke) });
   }
   if (typeof cmd.voice === 'number') {
-    win.webContents.send('pet:bridge-cmd', { type: 'voice', amp: Math.max(0, Math.min(1, cmd.voice)) });
+    target.webContents.send('pet:bridge-cmd', { type: 'voice', amp: Math.max(0, Math.min(1, cmd.voice)) });
   }
   if (typeof cmd.groove === 'number') {
-    win.webContents.send('pet:bridge-cmd', { type: 'groove', bpm: Math.max(0, Math.min(200, cmd.groove)) });
+    target.webContents.send('pet:bridge-cmd', { type: 'groove', bpm: Math.max(0, Math.min(200, cmd.groove)) });
   }
   if (typeof cmd.sfxMute === 'boolean') {
-    win.webContents.send('pet:bridge-cmd', { type: 'sfx-mute', mute: cmd.sfxMute });
+    target.webContents.send('pet:bridge-cmd', { type: 'sfx-mute', mute: cmd.sfxMute });
   }
   if (typeof cmd.ttsMode === 'string') {
     const mode = ['off', 'system', 'sovits'].includes(cmd.ttsMode) ? cmd.ttsMode : 'off';
-    win.webContents.send('pet:bridge-cmd', { type: 'tts-mode', mode });
+    target.webContents.send('pet:bridge-cmd', { type: 'tts-mode', mode });
   }
+}
+
+function syncAudio(target) {
+  dispatchBridgeCommand({ sfxMute: state.sfxMute, ttsMode: state.ttsMode }, target);
+}
+
+function syncAudioSettings() {
+  syncAudio(win);
+  if (buddyWin) syncAudio(buddyWin);
 }
 
 function startBridgeServer() {
@@ -503,7 +501,7 @@ function startBridgeServer() {
           ok: true,
           character: state.character,
           size: state.size,
-          ghost: Boolean(state.lockedClickThrough),
+          ghost: isGhost(),
           gameRunning,
           waveplates: { current: wp.current, max: wp.max, etaText: wp.etaText },
           pomodoroEndsAt,
@@ -512,6 +510,7 @@ function startBridgeServer() {
       return;
     }
     if (req.method === 'POST' && (req.url === '/emit' || req.url === '/api/act')) {
+      req.setEncoding('utf8');
       let body = '';
       let aborted = false;
       req.on('data', (chunk) => {
@@ -549,6 +548,7 @@ function startBridgeServer() {
         res.end(JSON.stringify({ ok: false, error: 'method not allowed' }));
         return;
       }
+      req.setEncoding('utf8');
       let body = '';
       let aborted = false;
       req.on('data', (chunk) => {
@@ -578,7 +578,7 @@ function startBridgeServer() {
             res.end(JSON.stringify({ ok: false, cancelled: true }));
             return;
           }
-          await importCustomPackContent(fileName || `${safeName}.json`, JSON.stringify(pack));
+          await importCustomPackContent(fileName || `${safeName}.json`, pack);
           res.end(JSON.stringify({ ok: true, name: safeName }));
         } catch (err) {
           res.statusCode = 400;
@@ -605,51 +605,31 @@ function stopBridgeServer() {
 
 // ---------------------------------------------------------------------------
 // Wuthering Waves process watch: auto ghost (click-through) while the game runs,
-// restore the user's previous ghost preference when it exits. 5s tasklist poll.
+// restore the user's previous ghost preference when it exits. 5s native probe with a tasklist fallback.
 // ---------------------------------------------------------------------------
 function setGameRunning(running) {
   if (gameRunning === running) return;
   gameRunning = running;
   if (!state?.autoGhostInGame || !win || win.isDestroyed()) return;
-  if (running) {
-    preGameGhost = Boolean(state.lockedClickThrough);
-    state.lockedClickThrough = true;
-    lastIgnoreState = null;
-    applyMouseIgnore(true);
-    win.webContents.send('pet:toast', '检测到鸣潮启动，已进入幽灵陪伴模式~');
-  } else {
-    state.lockedClickThrough = preGameGhost ?? false;
-    preGameGhost = null;
-    lastIgnoreState = null;
-    applyMouseIgnore(!isOpaqueHit);
-    win.webContents.send('pet:toast', '鸣潮已退出，欢迎回来漂泊者~');
-  }
+  gameGhostOverride = running ? true : null;
+  syncGhostMode();
+  win.webContents.send('pet:toast', running
+    ? '检测到鸣潮启动，已进入幽灵陪伴模式~'
+    : '鸣潮已退出，欢迎回来漂泊者~');
   pushStateToRenderer();
   rebuildTrayMenu();
 }
 
 function startGameWatch() {
-  clearInterval(gameCheckTimer);
-  if (process.platform !== 'win32') return;
-  gameCheckTimer = setInterval(() => {
-    if (!state?.autoGhostInGame) return;
-    execFile(
-      'tasklist',
-      ['/FO', 'CSV', '/NH'],
-      { windowsHide: true, timeout: 4000 },
-      (err, stdout) => {
-        if (err || typeof stdout !== 'string') return;
-        setGameRunning(/Client-Win64-Shipping\.exe/i.test(stdout));
-      },
-    );
-  }, 5000);
+  if (state.autoGhostInGame && !pauses.size) gameWatch.start();
+  else gameWatch.stop();
 }
 
 function startCompanionLoop() {
   clearInterval(companionTimer);
   // Runs once every 45 seconds (negligible 0.000% CPU!) for Waveplate reminders & optional gentle ambient idle life
   companionTimer = setInterval(() => {
-    if (!win || win.isDestroyed() || !state) return;
+    if (!win || win.isDestroyed() || !state || petHidden) return;
     if (state.waveplateSyncedAt > 0) {
       const wp = computeWaveplates();
       if (wp.current >= 240 && state.waveplateNotifiedLevel < 240) {
@@ -752,16 +732,25 @@ function checkBuddyProximity(force = false) {
   });
 }
 
-function buddyStatePayload() {
-  const chars = allCharacters();
-  const b = state.buddy || { character: 'rover-female', size: 200 };
-  const charMeta = chars.find((c) => c.id === b.character) || chars[0];
-  return { ...state, character: b.character, size: b.size, isBuddy: true, characterMeta: charMeta, characters: chars };
+const packVersions = new Map();
+function rendererState(isBuddy = false) {
+  const { character, size } = isBuddy ? state.buddy : state;
+  const meta = allCharacters().find((c) => c.id === character);
+  return {
+    character,
+    characterName: meta ? meta.name : character,
+    size, isBuddy,
+    packVersion: packVersions.get(character) || 0,
+    followCursor: state.followCursor,
+    maxFps: state.maxFps,
+    suspended: pauses.size > 0,
+    lockedClickThrough: isGhost(),
+  };
 }
 
 function pushBuddyState() {
   if (buddyWin && !buddyWin.isDestroyed()) {
-    buddyWin.webContents.send('pet:state', buddyStatePayload());
+    sendPetState(buddyWin);
   }
 }
 
@@ -772,7 +761,10 @@ function spawnOrCloseBuddyWindow(enable) {
   saveSettings();
 
   if (!state.buddy.enabled) {
-    if (buddyWin && !buddyWin.isDestroyed()) buddyWin.close();
+    if (buddyWin && !buddyWin.isDestroyed()) {
+      if (dragTarget === buddyWin) finishDrag();
+      buddyWin.close();
+    }
     buddyWin = null;
     return;
   }
@@ -786,41 +778,22 @@ function spawnOrCloseBuddyWindow(enable) {
   const rawY = typeof state.buddy.y === 'number' ? state.buddy.y : mainBounds.y + 16;
   const pos = clampToVisibleDisplays(rawX, rawY, span);
 
-  buddyWin = new BrowserWindow({
-    x: pos.x,
-    y: pos.y,
-    width: span,
-    height: span,
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    thickFrame: false,
-    roundedCorners: false,
-    hasShadow: false,
-    resizable: false,
-    skipTaskbar: true,
-    alwaysOnTop: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      backgroundThrottling: false,
-    },
-  });
-  buddyWin.setAlwaysOnTop(true, 'screen-saver');
+  const buddy = createPetWindow(pos, span, true);
+  buddyWin = buddy;
   buddyWin.loadFile(path.join(__dirname, 'index.html'), { query: { role: 'buddy' } });
   buddyWin.webContents.on('did-finish-load', () => {
+    if (buddyWin !== buddy) return;
     pushBuddyState();
+    syncAudio(buddy);
     const chars = allCharacters();
     const charMeta = chars.find((c) => c.id === state.buddy.character) || chars[0];
     buddyWin?.webContents.send('pet:toast', `${charMeta.name} 前来贴贴~ 👯`);
   });
   buddyWin.once('ready-to-show', () => {
-    stripWin11DwmBorder(buddyWin);
-    setTimeout(() => checkBuddyProximity(true), 700);
+    setTimeout(() => { if (buddyWin === buddy) checkBuddyProximity(true); }, 700);
   });
   buddyWin.on('moved', () => {
-    if (!buddyWin || buddyWin.isDestroyed()) return;
+    if (buddyWin !== buddy || buddy.isDestroyed() || dragTarget === buddy) return;
     const b = buddyWin.getBounds();
     state.buddy.x = b.x;
     state.buddy.y = b.y;
@@ -828,7 +801,7 @@ function spawnOrCloseBuddyWindow(enable) {
     checkBuddyProximity(false);
   });
   buddyWin.on('closed', () => {
-    buddyWin = null;
+    if (buddyWin === buddy) buddyWin = null;
   });
 }
 
@@ -928,8 +901,9 @@ function hwndOf(w) {
 
 function startWindowPerchLoop() {
   if (perchTimer) clearInterval(perchTimer);
+  if (!state.perchOnActiveWindow || !getUser32Bindings()) return;
   perchTimer = setInterval(() => {
-    if (!state.perchOnActiveWindow || dragOffset || Date.now() < perchPauseUntil) return;
+    if (!state.perchOnActiveWindow || dragOffset || petHidden || Date.now() < perchPauseUntil) return;
     if (!win || win.isDestroyed()) return;
     const u32 = getUser32Bindings();
     if (!u32) return;
@@ -982,23 +956,10 @@ function clampToVisibleDisplays(x, y, span) {
   return onAny ? { x, y } : defaultCornerPosition(span);
 }
 
-function applyMouseIgnore(ignore) {
-  if (!win || win.isDestroyed()) return;
-  const next = Boolean(state.lockedClickThrough || ignore);
-  if (next === lastIgnoreState) return;
-  lastIgnoreState = next;
-  win.setIgnoreMouseEvents(next, { forward: true });
-}
-
 function pushStateToRenderer() {
   if (!win || win.isDestroyed()) return;
-  const chars = allCharacters();
-  const charMeta = chars.find((c) => c.id === state.character) || chars[0];
-  win.webContents.send('pet:state', {
-    ...state,
-    characterMeta: charMeta,
-    characters: chars,
-  });
+  sendPetState(win);
+  cursor.invalidate();
   pushBuddyState();
   pushHudToRenderer();
 }
@@ -1016,7 +977,7 @@ function setCharacter(id, showGreet = true) {
 }
 
 function importCustomPackContent(fileName, rawJson) {
-  const parsed = JSON.parse(rawJson);
+  const parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
   if (!parsed || typeof parsed !== 'object' || !parsed.rig || !parsed.layers?.face) {
     throw new Error('不是有效的 BotAvatar 角色包 (.json)');
   }
@@ -1027,8 +988,14 @@ function importCustomPackContent(fileName, rawJson) {
     .slice(0, 36) || 'character';
   const id = baseSlug.startsWith('custom-') ? baseSlug : `custom-${baseSlug}`;
   if (!parsed.name) parsed.name = baseSlug.replace(/^custom-/, '');
-  fs.writeFileSync(path.join(customPacksDir(), `${id}.json`), JSON.stringify(parsed));
-  scanCustomCharacters();
+  const file = customCharacters.find(c => c.id === id)?.file || id + '.json';
+  const meta = customMetadata(file, parsed);
+  const dest = path.join(customPacksDir(), file);
+  fs.writeFileSync(dest + '.tmp', JSON.stringify(parsed));
+  fs.renameSync(dest + '.tmp', dest);
+  customCharacters = customCharacters.filter(c => c.id !== id).concat(meta);
+  customCharacters.sort((a, b) => a.file.localeCompare(b.file));
+  packVersions.set(id, (packVersions.get(id) || 0) + 1);
   setCharacter(id, false);
   win?.webContents.send('pet:play', 'cheer');
   win?.webContents.send('pet:toast', `已导入新角色「${parsed.name}」~ ♪`);
@@ -1111,89 +1078,30 @@ function parseSillyTavernCard(fileBuffer, fileName = '') {
   return { name: charName, systemPrompt, greeting };
 }
 
-const chatHistoryRing = []; // 保留最近 6 轮轻量上下文，零内存膨胀
+const { createChat } = require('./chat.cjs');
+const chats = new WeakMap();
 
-async function askPetLLM(userMessage) {
-  const text = String(userMessage || '').trim();
-  if (!text) return { ok: false, error: '消息不能为空' };
+function bindChat(target, snapshot) {
+  const chat = chats.get(target);
+  chat.bind(snapshot.character, snapshot.packVersion, state.customPersonas[snapshot.character]);
+  return chat;
+}
 
-  const cfg = state.llmConfig || {};
-  const base = String(cfg.baseUrl || '');
-  const isLocalLlm = base.includes('11434') || base.includes('127.0.0.1') || base.includes('localhost') || base.includes('1234');
-  if (!cfg.apiKey && !isLocalLlm) {
-    return {
-      ok: false,
-      error: '尚未配置本地模型服务，请右键桌宠 →「AI 共鸣对话设置」选择本机 Ollama 或 LM Studio',
-    };
-  }
+function sendPetState(target) {
+  const snapshot = rendererState(target === buddyWin);
+  bindChat(target, snapshot);
+  target.webContents.send('pet:state', snapshot);
+}
 
-  const charId = state.character || 'shorekeeper';
-  const custom = state.customPersonas && state.customPersonas[charId];
-  const personaText = custom ? custom.systemPrompt : (BUILTIN_PERSONAS[charId] || BUILTIN_PERSONAS.shorekeeper);
-  const wpInfo = typeof computeWaveplates === 'function' ? computeWaveplates() : null;
-  const wpContext = wpInfo && wpInfo.active ? `（参考环境状态：当前用户结晶波片为 ${wpInfo.current}/240，${wpInfo.etaText}）` : '';
-
-  // 先让桌宠进入思考态旋转星轨豆豆眼
-  if (typeof dispatchBridgeCommand === 'function') {
-    dispatchBridgeCommand({ agent: 'thinking' });
-  }
-
-  const endpoint = `${(base || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '')}/chat/completions`;
-  // 纯本地安全策略：物理级拦截一切非本机回环地址（第三批 Phase 13 红线前置生效）
-  if (!isStrictlyLocalUrl(endpoint)) {
-    return { ok: false, error: '纯本地安全策略已拦截非本机地址，仅支持 127.0.0.1 / localhost 本地模型服务' };
-  }
-  const messages = [
-    { role: 'system', content: `${personaText}\n${wpContext}\n${CHIBI_FORMAT_INSTRUCTION}` },
-    ...chatHistoryRing.slice(-6),
-    { role: 'user', content: text },
-  ];
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
-  try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: cfg.model || 'qwen2.5:7b',
-        messages,
-        max_tokens: 120,
-        temperature: 0.78,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    const reply = String(data?.choices?.[0]?.message?.content || '').trim();
-    if (!reply) throw new Error('模型返回内容为空');
-
-    chatHistoryRing.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
-    if (chatHistoryRing.length > 12) chatHistoryRing.splice(0, chatHistoryRing.length - 12);
-
-    // 解析开头情绪标签 → 驱动对应表情动作；气泡只显示干净正文（历史环保留完整原文）
-    const tagMatch = reply.match(/^\[(happy|cheer|shy|wink|angry|sleepy|surprised|dizzy)\]\s*/i);
-    const emotionTag = tagMatch ? tagMatch[1].toLowerCase() : '';
-    const cleanReply = tagMatch ? reply.slice(tagMatch[0].length).trim() : reply;
-
-    if (typeof dispatchBridgeCommand === 'function') {
-      dispatchBridgeCommand({ ...(emotionTag ? { emotion: emotionTag } : {}), text: cleanReply || reply, agent: 'idle' });
-    } else if (win && !win.isDestroyed()) {
-      win.webContents.send('pet:toast', cleanReply || reply);
-    }
-    return { ok: true, reply };
-  } catch (err) {
-    clearTimeout(timer);
-    if (typeof dispatchBridgeCommand === 'function') {
-      dispatchBridgeCommand({ emotion: 'dizzy', text: `终端信号受干扰啦（${err.message || '连接超时'}）`, agent: 'idle' });
-    }
-    return { ok: false, error: String(err.message || err) };
-  }
+function askPetLLM(target, userMessage) {
+  if (!target || !chats.has(target)) return { ok: false, cancelled: true };
+  const snapshot = rendererState(target === buddyWin);
+  const id = snapshot.character;
+  const persona = state.customPersonas[id]?.systemPrompt || BUILTIN_PERSONAS[id] || BUILTIN_PERSONAS.shorekeeper;
+  const wp = computeWaveplates();
+  const context = wp.active ? '当前波片 ' + wp.current + '/240，' + wp.etaText : '';
+  return bindChat(target, snapshot).ask(userMessage, state.llmConfig,
+    [persona, context, CHIBI_FORMAT_INSTRUCTION].join('\n'));
 }
 
 async function promptImportPackDialog() {
@@ -1207,7 +1115,7 @@ async function promptImportPackDialog() {
   let lastImported = null;
   for (const fp of res.filePaths) {
     try {
-      const raw = fs.readFileSync(fp, 'utf8');
+      const raw = await fs.promises.readFile(fp, 'utf8');
       lastImported = importCustomPackContent(path.basename(fp), raw);
     } catch (err) {
       win?.webContents.send('pet:toast', `导入失败: ${err.message}`);
@@ -1221,8 +1129,15 @@ function removeCustomPack(id) {
   if (!target) return;
   try {
     fs.rmSync(path.join(customPacksDir(), target.file), { force: true });
-  } catch {}
-  scanCustomCharacters();
+  } catch (error) {
+    win?.webContents.send('pet:toast', '移除失败: ' + error.message);
+    return;
+  }
+  customCharacters = customCharacters.filter(c => c.id !== id);
+  if (state.buddy.character === id) {
+    state.buddy.character = 'rover-female';
+    saveSettings();
+  }
   if (state.character === id) {
     setCharacter('aemeath', true);
   } else {
@@ -1252,15 +1167,17 @@ function setPetSize(newSize) {
 }
 
 function toggleLockedClickThrough() {
-  state.lockedClickThrough = !state.lockedClickThrough;
-  lastIgnoreState = null;
-  applyMouseIgnore(!isOpaqueHit);
-  saveSettings();
+  if (gameGhostOverride !== null) gameGhostOverride = !gameGhostOverride;
+  else {
+    state.lockedClickThrough = !state.lockedClickThrough;
+    saveSettings();
+  }
+  syncGhostMode();
   pushStateToRenderer();
   if (win && !win.isDestroyed()) {
     win.webContents.send(
       'pet:toast',
-      state.lockedClickThrough
+      isGhost()
         ? '已开启全穿透模式 (Ctrl+Shift+M 解除)'
         : '已恢复互动模式',
     );
@@ -1303,6 +1220,359 @@ function openLocalWorkshopWindow() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Phase 19-24: Control Center (settings window) — validates every patch in
+// control.cjs, applies side effects immediately and returns a fresh snapshot.
+// ---------------------------------------------------------------------------
+let settingsWin = null;
+
+function getAutostartEnabled() {
+  if (!(process.platform === 'win32' || process.platform === 'darwin')) return false;
+  try {
+    return Boolean(app.getLoginItemSettings().openAtLogin);
+  } catch {
+    return false;
+  }
+}
+
+function buildSettingsSnapshot() {
+  const chars = allCharacters();
+  return {
+    version: appVersion(),
+    platform: process.platform,
+    isPortable: isPortableModeActive(),
+    storagePath: resolveStorageRoot(),
+    characters: chars.map((c) => {
+      const custom = state.customPersonas?.[c.id];
+      return {
+        id: c.id,
+        name: c.name,
+        builtin: c.builtin !== false,
+        persona: custom?.systemPrompt || '',
+        personaName: custom?.name || '',
+        defaultPersona: BUILTIN_PERSONAS[c.id] || BUILTIN_PERSONAS.shorekeeper,
+      };
+    }),
+    current: {
+      character: state.character,
+      size: state.size,
+      maxFps: state.maxFps,
+      followCursor: state.followCursor,
+      ambientIdle: state.ambientIdle,
+      showHudPill: state.showHudPill,
+      lockedClickThrough: isGhost(),
+      autoGhostInGame: state.autoGhostInGame,
+      sfxMute: state.sfxMute,
+      ttsMode: state.ttsMode,
+      grooveBpm: state.grooveBpm,
+      bridgeEnabled: state.bridgeEnabled,
+      bridgePort: state.bridgePort,
+      llmConfig: { ...state.llmConfig },
+      perchOnActiveWindow: Boolean(state.perchOnActiveWindow),
+      buddyEnabled: Boolean(state.buddy?.enabled),
+      buddyCharacter: state.buddy?.character || 'rover-female',
+      autostart: getAutostartEnabled(),
+      petHidden,
+      pomodoro: describePomodoro(pomodoroEndsAt),
+    },
+    capabilities: {
+      perch: getUser32Bindings() !== null,
+      autostart: process.platform === 'win32' || process.platform === 'darwin',
+      windows: process.platform === 'win32',
+    },
+    shortcuts: { ...activeShortcuts },
+  };
+}
+
+function sendSettingsSnapshot() {
+  if (!settingsWin || settingsWin.isDestroyed()) return;
+  try {
+    settingsWin.webContents.send('settings:changed', buildSettingsSnapshot());
+  } catch {}
+}
+
+function openSettingsWindow() {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.show();
+    settingsWin.focus();
+    sendSettingsSnapshot();
+    return;
+  }
+  const appIconPath = path.join(__dirname, '../vendor/app-icon.png');
+  settingsWin = new BrowserWindow({
+    width: 1000,
+    height: 740,
+    minWidth: 880,
+    minHeight: 640,
+    title: 'WuWa 桌宠 · 控制中心',
+    backgroundColor: '#0a1120',
+    autoHideMenuBar: true,
+    show: false,
+    icon: fs.existsSync(appIconPath) ? appIconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'settings-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  settingsWin.setMenuBarVisibility(false);
+  settingsWin.once('ready-to-show', () => {
+    if (settingsWin && !settingsWin.isDestroyed()) settingsWin.show();
+  });
+  settingsWin.on('focus', () => sendSettingsSnapshot());
+  settingsWin.on('closed', () => {
+    settingsWin = null;
+  });
+  settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  settingsWin.webContents.on('will-navigate', (event) => event.preventDefault());
+  settingsWin.loadFile(path.join(__dirname, 'settings.html'));
+}
+
+// Loopback-only model discovery (Ollama / LM Studio expose GET /v1/models).
+async function probeLocalModels(config) {
+  const base = normalizeLoopbackBaseUrl(config?.baseUrl);
+  if (!base) return { ok: false, error: '仅支持本机回环 http://127.0.0.1 或 http://localhost', models: [] };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const headers = {};
+    if (config?.apiKey) headers.Authorization = 'Bearer ' + config.apiKey;
+    const res = await fetch(base + '/models', { signal: controller.signal, redirect: 'error', headers });
+    if (!res.ok) return { ok: false, error: '模型服务返回 HTTP ' + res.status, models: [] };
+    const json = await res.json();
+    const models = Array.isArray(json?.data)
+      ? json.data.map((item) => (typeof item === 'string' ? item : item?.id)).filter(Boolean).slice(0, 80)
+      : [];
+    return { ok: true, models };
+  } catch (error) {
+    const reason = error?.name === 'AbortError'
+      ? '连接超时，请确认本机模型服务已启动'
+      : `无法连接（${error?.code || error?.message || error}）`;
+    return { ok: false, error: reason, models: [] };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function applySettingsUpdate(patch) {
+  if (!state) return { ok: false, error: '设置尚未就绪' };
+  const checked = sanitizeSettingsPatch(patch, allCharacters(), state.llmConfig);
+  if (!checked.ok) return checked;
+  const clean = checked.clean;
+  let needState = false;
+  let needHud = false;
+  let needAudio = false;
+  let needTray = false;
+
+  if (clean.character !== undefined && clean.character !== state.character) {
+    setCharacter(clean.character, true);
+  }
+  if (clean.size !== undefined && clean.size !== state.size) {
+    setPetSize(clean.size);
+  }
+  const assign = (key, sideEffect) => {
+    if (clean[key] === undefined || state[key] === clean[key]) return false;
+    state[key] = clean[key];
+    needTray = true;
+    if (sideEffect) sideEffect();
+    return true;
+  };
+
+  if (assign('maxFps')) needState = true;
+  if (assign('followCursor')) needState = true;
+  assign('ambientIdle');
+  if (assign('showHudPill')) needHud = true;
+  if (assign('sfxMute')) needAudio = true;
+  if (assign('ttsMode')) needAudio = true;
+  assign('grooveBpm', () => dispatchBridgeCommand({ groove: state.grooveBpm }));
+  assign('bridgeEnabled', () => startBridgeServer());
+  if (clean.bridgePort !== undefined && clean.bridgePort !== state.bridgePort) {
+    state.bridgePort = clean.bridgePort;
+    if (state.bridgeEnabled) startBridgeServer();
+    needTray = true;
+  }
+  if (clean.llmConfig !== undefined) {
+    if (JSON.stringify(clean.llmConfig) !== JSON.stringify(state.llmConfig)) needTray = true;
+    state.llmConfig = clean.llmConfig;
+  }
+  if (clean.autoGhostInGame !== undefined && clean.autoGhostInGame !== state.autoGhostInGame) {
+    state.autoGhostInGame = clean.autoGhostInGame;
+    if (!state.autoGhostInGame) {
+      gameRunning = false;
+      gameGhostOverride = null;
+      syncGhostMode();
+    }
+    startGameWatch();
+    needState = true;
+    needTray = true;
+  }
+  if (clean.perchOnActiveWindow !== undefined && clean.perchOnActiveWindow !== state.perchOnActiveWindow) {
+    state.perchOnActiveWindow = clean.perchOnActiveWindow;
+    startWindowPerchLoop();
+    needTray = true;
+  }
+  if (typeof clean.lockedClickThrough === 'boolean' && clean.lockedClickThrough !== isGhost()) {
+    toggleLockedClickThrough();
+  }
+  if (clean.buddyCharacter !== undefined && clean.buddyCharacter !== state.buddy.character) {
+    state.buddy.character = clean.buddyCharacter;
+    pushBuddyState();
+    needTray = true;
+  }
+  if (clean.buddyEnabled !== undefined && clean.buddyEnabled !== Boolean(state.buddy.enabled)) {
+    spawnOrCloseBuddyWindow(clean.buddyEnabled);
+    needTray = true;
+  }
+  if (clean.persona) {
+    const id = clean.persona.characterId;
+    const text = clean.persona.systemPrompt.trim();
+    state.customPersonas = state.customPersonas || {};
+    const previous = state.customPersonas[id] || {};
+    if (!text) {
+      if (state.customPersonas[id]) {
+        delete state.customPersonas[id];
+        needState = true;
+      }
+    } else if (previous.systemPrompt !== text) {
+      state.customPersonas[id] = { ...previous, systemPrompt: text };
+      needState = true;
+    }
+    needTray = true;
+  }
+
+  saveSettings();
+  if (needState) pushStateToRenderer();
+  if (needHud) pushHudToRenderer();
+  if (needAudio) syncAudioSettings();
+  if (needTray) rebuildTrayMenu();
+  const snapshot = buildSettingsSnapshot();
+  sendSettingsSnapshot();
+  return { ok: true, snapshot };
+}
+
+function resetAllSettingsToDefaults() {
+  // Imported persona cards live in customPersonas, so keep them alongside
+  // the current character, size and desktop position.
+  const keep = {
+    character: state.character,
+    size: state.size,
+    x: state.x,
+    y: state.y,
+    customPersonas: state.customPersonas,
+  };
+  const fresh = normalizeSettings(keep, allCharacters());
+  Object.assign(state, fresh);
+  pomodoroEndsAt = 0;
+  clearInterval(pomodoroTickTimer);
+  pomodoroTickTimer = null;
+  gameRunning = false;
+  gameGhostOverride = null;
+  syncGhostMode();
+  syncAudioSettings();
+  startGameWatch();
+  startWindowPerchLoop();
+  startBridgeServer();
+  dispatchBridgeCommand({ groove: state.grooveBpm });
+  spawnOrCloseBuddyWindow(Boolean(state.buddy.enabled));
+  settings.flush();
+  saveSettings();
+  pushStateToRenderer();
+  pushHudToRenderer();
+  rebuildTrayMenu();
+  sendSettingsSnapshot();
+  return { ok: true, snapshot: buildSettingsSnapshot() };
+}
+
+async function handleSettingsAction(action, payload) {
+  switch (action) {
+    case 'reload-pet':
+      for (const target of [win, buddyWin]) {
+        if (target && !target.isDestroyed()) target.webContents.reload();
+      }
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    case 'reset-position': {
+      if (!win || win.isDestroyed()) return { ok: false, error: '桌宠窗口不可用' };
+      const span = winSpanFor(state.size);
+      const pos = defaultCornerPosition(span);
+      state.x = pos.x;
+      state.y = pos.y;
+      win.setBounds({ x: pos.x, y: pos.y, width: span, height: span });
+      saveSettings();
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    }
+    case 'open-packs':
+      await shell.openPath(customPacksDir());
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    case 'open-workshop':
+      openLocalWorkshopWindow();
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    case 'test-voice':
+      if (win && !win.isDestroyed()) dispatchBridgeCommand({ emotion: 'happy', text: '漂泊者，共鸣链路一切正常~' });
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    case 'portable':
+      enablePortableModeAndMigrate();
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    case 'set-autostart': {
+      if (!(process.platform === 'win32' || process.platform === 'darwin')) {
+        return { ok: false, error: '当前平台不支持开机自启' };
+      }
+      app.setLoginItemSettings({ openAtLogin: Boolean(payload?.enabled) });
+      rebuildTrayMenu();
+      return { ok: true, snapshot: buildSettingsSnapshot() };
+    }
+    case 'reset-all': {
+      const confirm = await dialog.showMessageBox(settingsWin || win, {
+        type: 'warning',
+        buttons: ['取消', '恢复默认设置'],
+        defaultId: 0,
+        cancelId: 0,
+        title: '恢复默认设置',
+        message: '将重置 AI、语音、互动与系统选项',
+        detail: '当前角色、尺寸与桌面位置会保留；人设卡、自定义角色包与本地存档文件不会被删除。',
+      });
+      if (confirm.response !== 1) return { ok: true, cancelled: true, snapshot: buildSettingsSnapshot() };
+      return resetAllSettingsToDefaults();
+    }
+    default:
+      return { ok: false, error: '未知操作: ' + String(action) };
+  }
+}
+
+function setPetVisible(visible, announce = true) {
+  if (!win || win.isDestroyed()) return;
+  petHidden = !visible;
+  for (const target of [win, buddyWin]) {
+    if (!target || target.isDestroyed()) continue;
+    if (visible) target.showInactive();
+    else target.hide();
+  }
+  if (visible) {
+    if (!pauses.size) cursor.start();
+    cursor.invalidate();
+    if (announce) {
+      win.webContents.send('pet:play', 'greet');
+      win.webContents.send('pet:toast', '我回来啦漂泊者~');
+    }
+  } else if (!pauses.size) {
+    cursor.stop();
+  }
+  rebuildTrayMenu();
+  sendSettingsSnapshot();
+}
+
+function togglePetHidden() {
+  setPetVisible(petHidden);
+}
+
+function openChatFromHotkey() {
+  if (!win || win.isDestroyed()) return;
+  if (petHidden) setPetVisible(true, false);
+  win.webContents.send('pet:toggle-chat');
+  win.show();
+  win.focus();
+}
+
 function buildMenuTemplate() {
   const loginSettings =
     process.platform === 'win32' || process.platform === 'darwin'
@@ -1316,8 +1586,12 @@ function buildMenuTemplate() {
 
   return [
     {
-      label: '《鸣潮》2.5D 开源桌宠 · v1.2',
+      label: `《鸣潮》2.5D 开源桌宠 · v${appVersion()}`,
       enabled: false,
+    },
+    {
+      label: '⚙️ 打开控制中心…',
+      click: () => openSettingsWindow(),
     },
     { type: 'separator' },
     {
@@ -1444,7 +1718,7 @@ function buildMenuTemplate() {
       click: () => {
         state.sfxMute = !state.sfxMute;
         saveSettings();
-        dispatchBridgeCommand({ sfxMute: state.sfxMute });
+        syncAudioSettings();
         rebuildTrayMenu();
       },
     },
@@ -1462,7 +1736,7 @@ function buildMenuTemplate() {
           click: () => {
             state.ttsMode = mode;
             saveSettings();
-            dispatchBridgeCommand({ ttsMode: mode });
+            syncAudioSettings();
             rebuildTrayMenu();
           },
         })),
@@ -1575,6 +1849,7 @@ function buildMenuTemplate() {
           click: () => {
             if (state.customPersonas) {
               delete state.customPersonas[state.character];
+              pushStateToRenderer();
               saveSettings();
             }
             win?.webContents.send('pet:toast', '已恢复内置共鸣者设定');
@@ -1592,6 +1867,20 @@ function buildMenuTemplate() {
       })),
     },
     { type: 'separator' },
+    {
+      label: '动画帧率',
+      submenu: [30, 60, 120, 0].map(rate => ({
+        label: rate ? rate + ' FPS' : '跟随显示器',
+        type: 'radio',
+        checked: state.maxFps === rate,
+        click: () => {
+          state.maxFps = rate;
+          saveSettings();
+          pushStateToRenderer();
+          rebuildTrayMenu();
+        },
+      })),
+    },
     {
       label: '全屏鼠标视线跟随',
       type: 'checkbox',
@@ -1614,9 +1903,27 @@ function buildMenuTemplate() {
       },
     },
     {
+      label: '鸣潮运行时自动穿透',
+      type: 'checkbox',
+      visible: process.platform === 'win32',
+      checked: state.autoGhostInGame,
+      click: () => {
+        state.autoGhostInGame = !state.autoGhostInGame;
+        if (!state.autoGhostInGame) {
+          gameRunning = false;
+          gameGhostOverride = null;
+          syncGhostMode();
+          pushStateToRenderer();
+        }
+        startGameWatch();
+        saveSettings();
+        rebuildTrayMenu();
+      },
+    },
+    {
       label: '锁定鼠标全穿透 (Ctrl+Shift+M)',
       type: 'checkbox',
-      checked: state.lockedClickThrough,
+      checked: isGhost(),
       click: () => toggleLockedClickThrough(),
     },
     ...(getUser32Bindings() !== null
@@ -1627,12 +1934,25 @@ function buildMenuTemplate() {
             checked: Boolean(state.perchOnActiveWindow),
             click: () => {
               state.perchOnActiveWindow = !state.perchOnActiveWindow;
+              startWindowPerchLoop();
               saveSettings();
               rebuildTrayMenu();
             },
           },
         ]
       : []),
+    {
+      label: '重新加载桌宠画面',
+      click: () => {
+        for (const target of [win, buddyWin]) {
+          if (target && !target.isDestroyed()) target.webContents.reload();
+        }
+      },
+    },
+    {
+      label: petHidden ? '👁️ 显示桌宠 (Ctrl+Shift+H)' : '🙈 隐藏桌宠 (Ctrl+Shift+H)',
+      click: () => togglePetHidden(),
+    },
     {
       label: '重置到屏幕右下角',
       click: () => {
@@ -1679,52 +1999,62 @@ function rebuildTrayMenu() {
   const charMeta = chars.find((c) => c.id === state.character) || chars[0];
   const wp = computeWaveplates();
   const wpTip = wp.active ? ` · ⚡${wp.current}/240` : '';
-  tray.setToolTip(`鸣潮桌宠 · ${charMeta.name}${wpTip}${state.lockedClickThrough ? ' [全穿透]' : ''}`);
+  tray.setToolTip(`鸣潮桌宠 · ${charMeta.name}${wpTip}${isGhost() ? ' [全穿透]' : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
 }
 
-function startGlobalCursorLoop() {
-  clearInterval(cursorTimer);
-  // 60Hz lightweight OS cursor check; emits ZERO IPC events when cursor is stationary or while dragging!
-  cursorTimer = setInterval(() => {
-    if (!win || win.isDestroyed() || dragOffset) return;
-    const pt = screen.getCursorScreenPoint();
-    if (pt.x === lastCursorX && pt.y === lastCursorY) return;
-    lastCursorX = pt.x;
-    lastCursorY = pt.y;
-    lastActivityAt = Date.now();
+const { createCursorRouter } = require('./cursor.cjs');
+const cursor = createCursorRouter({
+  position: () => screen.getCursorScreenPoint(),
+  sendCursor: (target, data) => target.webContents.send('pet:cursor', data),
+  ignoreMouse: (target, value) => target.setIgnoreMouseEvents(value, { forward: true }),
+  follow: () => state.followCursor,
+  locked: isGhost,
+  activity: now => { lastActivityAt = now; },
+});
 
-    const b = win.getBounds();
-    const localX = pt.x - b.x;
-    const localY = pt.y - b.y;
-    const insideWindow = localX >= 0 && localX <= b.width && localY >= 0 && localY <= b.height;
+const { createRecovery } = require('./recovery.cjs');
+const recoveries = new WeakMap();
 
-    if (!insideWindow && !state.lockedClickThrough) {
-      isOpaqueHit = false;
-      applyMouseIgnore(true);
-    }
+function attachSession(target) {
+  cursor.attach(target);
+  const contents = target.webContents;
+  const chat = createChat({ dispatch: cmd => {
+    if (!target.isDestroyed() && !contents.isDestroyed() && !contents.isCrashed()) dispatchBridgeCommand(cmd, target);
+  } });
+  chats.set(target, chat);
+  const reset = () => {
+    chat.cancel();
+    cursor.reset(target);
+    if (dragTarget === target) finishDrag();
+  };
+  const recovery = createRecovery({
+    reset,
+    reload: () => {
+      if (!target.isDestroyed()) contents.reload();
+    },
+    exhausted: () => tray?.displayBalloon({
+      title: '桌宠画面未能恢复',
+      content: '一分钟内已重试三次，请从托盘菜单重新加载画面。',
+    }),
+  });
+  recoveries.set(target, recovery);
+  target.once('closed', () => {
+    recovery.dispose();
+    chat.cancel();
+    if (dragTarget === target) finishDrag();
+  });
+  contents.on('did-start-loading', reset);
+  contents.on('render-process-gone', recovery.fail);
+}
 
-    // 主进程 O(1) 内存掩码命中判定：光标在窗口内时直接决定穿透，省去跨进程往返延迟
-    if (insideWindow && !state.lockedClickThrough && mainAlphaMask) {
-      const relX = localX / Math.max(1, b.width);
-      const relY = localY / Math.max(1, b.height);
-      // 底部快捷 Dock 热区保护（宽度居中 16%..84%，底部 72%..99%）
-      const inDockZone = mainDockVisible && relX >= 0.16 && relX <= 0.84 && relY >= 0.72 && relY <= 0.99;
-      const gx = Math.max(0, Math.min(63, Math.floor(relX * 64)));
-      const gy = Math.max(0, Math.min(63, Math.floor(relY * 64)));
-      const hit = inDockZone || mainAlphaMask[gy * 64 + gx] === 1;
-      isOpaqueHit = hit;
-      applyMouseIgnore(!hit);
-    }
+ipcMain.on('pet:graphics-lost', ev => {
+  recoveries.get(BrowserWindow.fromWebContents(ev.sender))?.fail();
+});
 
-    if (state.followCursor || insideWindow) {
-      win.webContents.send('pet:cursor', {
-        x: localX,
-        y: localY,
-        inside: insideWindow,
-      });
-    }
-  }, 16);
+function syncGhostMode() {
+  if (isGhost() && dragTarget) finishDrag();
+  cursor.invalidate();
 }
 
 function startHighFpsDragLoop() {
@@ -1735,10 +2065,9 @@ function startHighFpsDragLoop() {
   let lastScale = screen.getDisplayNearestPoint(startCursor).scaleFactor;
   dragTimer = setInterval(() => {
     const isBuddy = dragTarget && dragTarget === buddyWin;
-    const target = isBuddy ? buddyWin : win;
+    const target = dragTarget;
     if (!dragOffset || !target || target.isDestroyed()) {
-      clearInterval(dragTimer);
-      dragTimer = null;
+      finishDrag();
       return;
     }
     const pt = screen.getCursorScreenPoint();
@@ -1768,18 +2097,9 @@ function startHighFpsDragLoop() {
   }, 4);
 }
 
-function createWindow() {
-  state = loadSettings();
-  const span = winSpanFor(state.size);
-  const pos =
-    state.x != null && state.y != null
-      ? clampToVisibleDisplays(state.x, state.y, span)
-      : defaultCornerPosition(span);
-  state.x = pos.x;
-  state.y = pos.y;
-
+function createPetWindow(pos, span, isBuddy) {
   const appIconPath = path.join(__dirname, '../vendor/app-icon.png');
-  win = new BrowserWindow({
+  const target = new BrowserWindow({
     x: pos.x,
     y: pos.y,
     width: span,
@@ -1808,23 +2128,65 @@ function createWindow() {
   });
 
   // Highest desktop pet z-order level so she floats reliably over maximized editors & browsers
-  win.setAlwaysOnTop(true, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  stripWin11DwmBorder(win);
-  win.on('focus', () => stripWin11DwmBorder(win));
-  applyMouseIgnore(true);
+  target.setAlwaysOnTop(true, 'screen-saver');
+  if (!isBuddy) target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  stripWin11DwmBorder(target);
+  target.on('focus', () => stripWin11DwmBorder(target));
+  attachSession(target);
+  return target;
+}
 
+function createWindow() {
+  scanCustomCharacters();
+  state = settings.load(allCharacters());
+  const span = winSpanFor(state.size);
+  const pos =
+    state.x != null && state.y != null
+      ? clampToVisibleDisplays(state.x, state.y, span)
+      : defaultCornerPosition(span);
+  state.x = pos.x;
+  state.y = pos.y;
+
+  win = createPetWindow(pos, span, false);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.webContents.on('did-finish-load', () => {
     pushStateToRenderer();
-    // 同步音效静音与律动模式到渲染端（localStorage / setGrooveBpm）
-    if (state.sfxMute) dispatchBridgeCommand({ sfxMute: true });
+    syncAudio(win);
     if (state.grooveBpm > 0) dispatchBridgeCommand({ groove: state.grooveBpm });
-    if (state.ttsMode && state.ttsMode !== 'off') dispatchBridgeCommand({ ttsMode: state.ttsMode });
     const chars = allCharacters();
     const charMeta = chars.find((c) => c.id === state.character) || chars[0];
     win.webContents.send('pet:toast', charMeta.greet);
+    restorePomodoro();
   });
+}
+
+// Lock and suspend can overlap. Resume only after both conditions clear.
+function setPowerPause(reason, paused) {
+  const wasPaused = pauses.size > 0;
+  if (paused) pauses.add(reason);
+  else pauses.delete(reason);
+  if (wasPaused === (pauses.size > 0)) return;
+  if (pauses.size) {
+    if (dragTarget) finishDrag();
+    cursor.stop();
+    gameWatch.stop();
+    clearInterval(companionTimer);
+    clearInterval(perchTimer);
+    clearInterval(pomodoroTickTimer);
+    settings.flush();
+    for (const target of [win, buddyWin]) chats.get(target)?.cancel();
+  } else {
+    lastActivityAt = Date.now();
+    if (!petHidden) cursor.start();
+    startGameWatch();
+    startWindowPerchLoop();
+    startCompanionLoop();
+    if (pomodoroEndsAt) {
+      tickPomodoro();
+      if (pomodoroEndsAt) pomodoroTickTimer = setInterval(tickPomodoro, 1000);
+    }
+  }
+  pushStateToRenderer();
 }
 
 function createTray() {
@@ -1834,15 +2196,24 @@ function createTray() {
   rebuildTrayMenu();
   tray.on('click', () => {
     if (!win || win.isDestroyed()) return;
+    if (petHidden) {
+      setPetVisible(true);
+      return;
+    }
     win.webContents.send('pet:play', 'happy');
   });
+  tray.on('double-click', () => openSettingsWindow());
 }
 
-app.whenReady().then(() => {
+if (gotLock) app.whenReady().then(() => {
   installPureLocalNetworkGuard();
+  powerMonitor.on('lock-screen', () => setPowerPause('lock', true));
+  powerMonitor.on('unlock-screen', () => setPowerPause('lock', false));
+  powerMonitor.on('suspend', () => setPowerPause('sleep', true));
+  powerMonitor.on('resume', () => setPowerPause('sleep', false));
   createWindow();
   createTray();
-  startGlobalCursorLoop();
+  cursor.start();
   startCompanionLoop();
   startBridgeServer();
   startGameWatch();
@@ -1850,8 +2221,10 @@ app.whenReady().then(() => {
   if (state.buddy?.enabled) spawnOrCloseBuddyWindow(true);
 
   // Global hotkeys:
-  // Ctrl+Shift+M -> Toggle full click-through ghost mode
-  // Ctrl+Shift+K -> Cycle next WuWa character
+  // Ctrl+Shift+M -> 全穿透幽灵模式
+  // Ctrl+Shift+K -> 下一位共鸣者
+  // Ctrl+Shift+H -> 隐藏 / 显示桌宠
+  // Alt+Space   -> AI 共鸣对话胶囊（被输入法/启动器占用时自动回退 Ctrl+Shift+C）
   globalShortcut.register('CommandOrControl+Shift+M', () => toggleLockedClickThrough());
   globalShortcut.register('CommandOrControl+Shift+K', () => {
     const chars = allCharacters();
@@ -1859,63 +2232,64 @@ app.whenReady().then(() => {
     const next = chars[(idx + 1) % chars.length];
     setCharacter(next.id, true);
   });
-  // Alt+Space -> AI 共鸣对话胶囊（被系统输入法/启动器占用时静默忽略，右键菜单与 Dock 💬 同样可开）
+  globalShortcut.register('CommandOrControl+Shift+H', () => togglePetHidden());
+  let chatHotkeyOk = false;
   try {
-    globalShortcut.register('Alt+Space', () => {
-      if (win && !win.isDestroyed()) {
-        win.webContents.send('pet:toggle-chat');
-        win.focus();
-      }
-    });
+    chatHotkeyOk = globalShortcut.register('Alt+Space', openChatFromHotkey);
   } catch {}
+  if (chatHotkeyOk) {
+    activeShortcuts.chat = 'Alt+Space';
+  } else {
+    let fallbackOk = false;
+    try {
+      fallbackOk = globalShortcut.register('CommandOrControl+Shift+C', openChatFromHotkey);
+    } catch {}
+    activeShortcuts.chat = fallbackOk ? 'Ctrl+Shift+C' : '未注册（Dock 💬）';
+  }
+  sendSettingsSnapshot();
 });
 
 app.on('second-instance', () => {
   if (win && !win.isDestroyed()) {
+    if (petHidden) setPetVisible(true, false);
     win.webContents.send('pet:play', 'cheer');
     win.webContents.send('pet:toast', '我已经在桌面上啦~');
   }
 });
 
-ipcMain.handle('pet:get-state', (ev) => {
-  if (buddyWin && !buddyWin.isDestroyed() && ev.sender === buddyWin.webContents) {
-    return buddyStatePayload();
-  }
-  const chars = allCharacters();
-  const charMeta = chars.find((c) => c.id === state.character) || chars[0];
-  return { ...state, characterMeta: charMeta, characters: chars };
-});
+ipcMain.handle('pet:get-state', ev => rendererState(ev.sender === buddyWin?.webContents));
 
 ipcMain.handle('pet:load-pack', async (_e, id) => {
   const custom = customCharacters.find((c) => c.id === id);
   if (custom) {
-    const raw = await fs.promises.readFile(path.join(customPacksDir(), custom.file), 'utf8');
-    return JSON.parse(raw);
+    return fs.promises.readFile(path.join(customPacksDir(), custom.file), 'utf8');
   }
   const safeId = BUILTIN_CHARACTERS.find((c) => c.id === id)?.id || 'aemeath';
   const packPath = path.join(__dirname, '../vendor/avatars', `${safeId}.json`);
-  const raw = await fs.promises.readFile(packPath, 'utf8');
-  return JSON.parse(raw);
+  return fs.promises.readFile(packPath, 'utf8');
 });
 
 ipcMain.handle('pet:import-pack-json', async (_e, { fileName, rawJson }) => {
   return importCustomPackContent(fileName, rawJson);
 });
 
-ipcMain.handle('pet:chat-ask', async (_ev, msg) => askPetLLM(msg));
+ipcMain.handle('pet:chat-ask', (ev, msg) => askPetLLM(BrowserWindow.fromWebContents(ev.sender), msg));
 
 ipcMain.handle('pet:import-chara-card', async (_ev, fileName, base64Bytes) => {
   try {
     const buf = Buffer.from(base64Bytes, 'base64');
     const card = parseSillyTavernCard(buf, fileName);
-    const charId = state.character || 'shorekeeper';
+    const target = BrowserWindow.fromWebContents(_ev.sender);
+    if (!target || !chats.has(target)) return { ok: false, cancelled: true };
+    const charId = rendererState(target === buddyWin).character;
     state.customPersonas = state.customPersonas || {};
     state.customPersonas[charId] = card;
+    pushStateToRenderer();
     saveSettings();
     const helloEmotion = card.greeting ? 'happy' : 'cheer';
     const helloText = card.greeting ? card.greeting : `已载入「${card.name}」的共鸣人设卡！`;
     if (typeof dispatchBridgeCommand === 'function') {
-      dispatchBridgeCommand({ emotion: helloEmotion, text: helloText });
+      dispatchBridgeCommand({ emotion: helloEmotion, text: helloText }, target);
     }
     return { ok: true, name: card.name };
   } catch (err) {
@@ -1924,55 +2298,77 @@ ipcMain.handle('pet:import-chara-card', async (_ev, fileName, base64Bytes) => {
 });
 
 // 关闭对话胶囊后把焦点归还给用户正在使用的软件
-ipcMain.on('pet:chat-closed', () => {
-  if (win && !win.isDestroyed()) win.blur();
+ipcMain.on('pet:chat-closed', ev => {
+  const target = BrowserWindow.fromWebContents(ev.sender);
+  chats.get(target)?.cancel();
+  target?.blur();
 });
 
-ipcMain.on('pet:hit', (ev, opaque) => {
-  const senderWin = BrowserWindow.fromWebContents(ev.sender);
-  if (senderWin && senderWin === buddyWin) {
-    if (!buddyWin.isDestroyed()) buddyWin.setIgnoreMouseEvents(!opaque, { forward: true });
-    return;
-  }
-  isOpaqueHit = Boolean(opaque);
-  if (!dragOffset) {
-    applyMouseIgnore(!isOpaqueHit);
+ipcMain.on('pet:chat-clear', ev => {
+  const target = BrowserWindow.fromWebContents(ev.sender);
+  chats.get(target)?.reset?.();
+});
+
+ipcMain.on('pet:open-settings', () => openSettingsWindow());
+
+// ---------------------------------------------------------------------------
+// Control Center IPC (settings window only sends validated patches)
+// ---------------------------------------------------------------------------
+ipcMain.handle('settings:get', () => buildSettingsSnapshot());
+
+ipcMain.on('settings:close', (ev) => {
+  const target = BrowserWindow.fromWebContents(ev.sender);
+  if (target && target === settingsWin) target.close();
+});
+
+ipcMain.handle('settings:update', (_ev, patch) => {
+  try {
+    return applySettingsUpdate(patch);
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
   }
 });
 
-// 渲染进程烘焙好的 64×64 Alpha 命中掩码与 Dock 显隐状态（主进程直接判定穿透，零显存回读）
-let mainAlphaMask = null;
-let mainDockVisible = false;
-
-ipcMain.on('pet:alpha-mask', (ev, arr) => {
-  const senderWin = BrowserWindow.fromWebContents(ev.sender);
-  if (senderWin && senderWin === buddyWin) return; // 副宠走渲染端 hit 事件，不覆盖主窗掩码
-  if (Array.isArray(arr) && arr.length === 4096) {
-    mainAlphaMask = Uint8Array.from(arr);
+ipcMain.handle('settings:action', async (_ev, action, payload) => {
+  try {
+    return await handleSettingsAction(action, payload);
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
   }
 });
 
-ipcMain.on('pet:dock-hover', (ev, visible) => {
-  const senderWin = BrowserWindow.fromWebContents(ev.sender);
-  if (senderWin && senderWin === buddyWin) return;
-  mainDockVisible = Boolean(visible);
+ipcMain.handle('settings:list-models', (_ev, config) => probeLocalModels(config));
+
+ipcMain.handle('settings:test-llm', (_ev, config) => {
+  const checked = validateLlmConfig(config, state?.llmConfig || {});
+  if (!checked.ok) return { ok: false, error: checked.error, models: [] };
+  return probeLocalModels(checked.value);
+});
+
+ipcMain.on('pet:hit', (ev, zones) => {
+  cursor.setZones(BrowserWindow.fromWebContents(ev.sender), zones);
+});
+
+ipcMain.on('pet:alpha-mask', (ev, data) => {
+  cursor.setMask(BrowserWindow.fromWebContents(ev.sender), data);
 });
 
 ipcMain.on('pet:drag-start', (ev) => {
-  const senderWin = BrowserWindow.fromWebContents(ev.sender);
-  const isBuddy = Boolean(senderWin && senderWin === buddyWin);
-  const target = isBuddy ? buddyWin : win;
-  if (!target || target.isDestroyed() || state.lockedClickThrough) return;
+  const target = BrowserWindow.fromWebContents(ev.sender);
+  if (!target || (target !== win && target !== buddyWin) || target.isDestroyed() || isGhost() || dragTarget || pauses.size) return;
+  cursor.stop();
   const pt = screen.getCursorScreenPoint();
   const b = target.getBounds();
   dragTarget = target;
   dragOffset = { dx: pt.x - b.x, dy: pt.y - b.y };
-  if (isBuddy) target.setIgnoreMouseEvents(false);
-  else applyMouseIgnore(false);
   startHighFpsDragLoop();
 });
 
-ipcMain.on('pet:drag-stop', () => {
+ipcMain.on('pet:drag-stop', ev => {
+  if (dragTarget && ev.sender === dragTarget.webContents) finishDrag();
+});
+
+function finishDrag() {
   if (!dragOffset) return;
   dragOffset = null;
   dragTarget = null;
@@ -1980,8 +2376,11 @@ ipcMain.on('pet:drag-stop', () => {
   dragTimer = null;
   saveSettings();
   perchPauseUntil = Date.now() + 25000; // 用户主动拖走后 25s 内乖乖待在原位，不抢鼠标
-  checkBuddyProximity(false);
-});
+  if (!pauses.size) {
+    if (!petHidden) cursor.start();
+    checkBuddyProximity(false);
+  }
+}
 
 ipcMain.on('pet:resize-step', (ev, delta) => {
   const senderWin = BrowserWindow.fromWebContents(ev.sender);
@@ -2022,14 +2421,21 @@ ipcMain.on('pet:context-menu', (ev) => {
 });
 
 app.on('will-quit', () => {
-  clearInterval(cursorTimer);
+  for (const target of [win, buddyWin]) {
+    recoveries.get(target)?.dispose();
+    chats.get(target)?.cancel();
+  }
+  if (dragTarget) finishDrag();
+  cursor.stop();
+  settings.flush();
   clearInterval(dragTimer);
   clearInterval(companionTimer);
   clearInterval(pomodoroTickTimer);
-  clearInterval(gameCheckTimer);
+  gameWatch.stop();
   clearInterval(perchTimer);
   stopBridgeServer();
   globalShortcut.unregisterAll();
   if (buddyWin && !buddyWin.isDestroyed()) buddyWin.destroy();
   if (workshopWin && !workshopWin.isDestroyed()) workshopWin.destroy();
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.destroy();
 });

@@ -225,6 +225,16 @@
         z = smax(z, b.depth * Math.pow(Math.max(0, 1 - d2), b.power ?? 0.5), smaxK);
       }
     }
+    if (rig.portrait) {
+      // A round, shallow facial plane keeps the cheek and temple from folding
+      // over each other on a diagonal. Retain relief on the outer hair.
+      const h = rig.head;
+      const x = (u - h.x) / h.rx;
+      const y = (v - h.y) / h.ry - 0.24;
+      const d = x * x + y * y;
+      const cap = h.depth * (0.72 - 0.32 * d);
+      z += (cap - z) * 0.78 * (1 - smoothstep(0.56, 1.65, d));
+    }
     return z;
   }
 
@@ -487,6 +497,7 @@
     const cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(img, 0, 0, N, N);
     const d = cx.getImageData(0, 0, N, N).data;
+    cv.width = 0;
     const at = (u, v) => {
       const x = Math.floor(u * N);
       const y = Math.floor(v * N);
@@ -550,6 +561,7 @@
     const cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(img, 0, 0, N, N);
     const d = cx.getImageData(0, 0, N, N).data;
+    cv.width = 0;
     const ch = mode === 2 ? 3 : 0;
     let sum = 0;
     let n = 0;
@@ -616,7 +628,7 @@
     uniform vec3 uPivot;
     uniform vec4 uSX;     // outline stretch, see outlineStretch()
     uniform vec4 uSY;
-    uniform float uCam;   // camera distance in model units (mild perspective)
+    uniform highp float uCam;   // camera distance in model units (mild perspective)
     uniform float uScale; // NDC per model unit
     uniform float uDz;    // layer offset toward the viewer (front hair +, back hair −)
     uniform vec3 uRamp;   // front hair: v0, v1, offset at and above v0 (v1 <= v0: no ramp)
@@ -792,6 +804,9 @@
     uniform vec3 uSkin;
     uniform float uCutoff;
     uniform float uAlpha;     // layer opacity multiplier (default 1.0)
+    uniform sampler2D uFringe;
+    uniform vec4 uPortrait; // projected left/right eye centers, common baseline and signed turn
+    uniform highp float uCam;
     uniform float uEyeStyle;  // 0.0 = solid, 1.0 = wuwa
     uniform float uBackPass;
     uniform float uBackFade;   // the back shell fades in as the head leaves the drawn pose
@@ -908,6 +923,12 @@
       }
 
       float hlTotal = clamp((0.94 * h1 + 0.68 * h2) * hlFade + 0.96 * centerStar, 0.0, 1.0);
+      if (uEyeStyle > 1.5) {
+        float rim = smoothstep(0.67, 1.0, length(n * vec2(0.98, 0.94)));
+        base *= 1.0 - 0.20 * rim - 0.12 * (1.0 - smoothstep(-0.8, 0.4, n.y));
+        base += vec3(0.10, 0.075, 0.048) * exp(-45.0 * pow(abs(n.y - 0.56 + 0.18*n.x*n.x), 2.0)) * (1.0-rim);
+        hlTotal = max(hlTotal, hlFade * (1.0 - smoothstep(0.19, 0.33 + aa, length(d1))));
+      }
       vec3 finalRgb = mix(base, vec3(1.0), hlTotal);
       e.rgb = min(finalRgb * e.a, vec3(e.a)); // strict premultiplied clamp
       return e;
@@ -995,6 +1016,29 @@
         bool left = p.x < 0.5 * (uEyeAt.x + uEyeAt.y);
         vec2 o = vec2(left ? uEyeAt.x : uEyeAt.y, uEyeAt.z);
         vec2 t = o + (p - o) * vec2(left ? uEyeWide.x : uEyeWide.y, 1.0) / uEyeAt.w;
+        if (uEyeStyle > 1.5) {
+          vec2 plane = vec2(0.5) + vec2(1.0, -1.0) * vView.xy / (1.0 - vView.z / uCam);
+          left = plane.x < (uPortrait.x + uPortrait.y) * 0.5;
+          vec2 center = vec2(left ? uPortrait.x : uPortrait.y, uPortrait.z);
+          float span = max(0.001, uPortrait.y - uPortrait.x);
+          float blend = smoothstep(0.30, 0.70, (plane.x - uPortrait.x) / span);
+          float farEye = mix(max(0.0, -uPortrait.w), max(0.0, uPortrait.w), blend);
+          vec2 size = vec2(1.10 - 0.40 * farEye, 0.96 - 0.06 * farEye);
+          // Soft cast shadow beneath the actual fringe, plus a warm cheek bounce.
+          vec2 shadowUV = vUV - vec2(0.003, 0.011);
+          float shadow = texture2D(uFringe, shadowUV, 2.3).a;
+          vec2 cheek = (plane - center) / span - vec2(left ? -0.092 : 0.092, 0.32);
+          float flush = 1.0 - smoothstep(0.0, 0.34, length(cheek * vec2(0.92, 1.65)));
+          float under = smoothstep(0.33, 0.73, (plane.y-center.y)/span);
+          c.rgb *= 1.0 - shadow * vec3(0.053, 0.125, 0.105) - under * vec3(0.006, 0.04, 0.045);
+          c.rgb = mix(c.rgb, vec3(1.0,0.54,0.60)*c.a, 0.16 * flush);
+          // Keep UV derivatives continuous across the bridge. A hard switch here
+          // selects a blurry mip level and paints a faint vertical seam at small sizes.
+          vec2 source = mix(uEyeL.xy, uEyeR.xy, blend);
+          center.x = mix(uPortrait.x, uPortrait.y, blend);
+          t = source + (plane - center) / (uEyeAt.w * size);
+          p = vec2(uEyeAt.x, uEyeAt.z) + (plane - uPortrait.xz) * ((uEyeAt.y - uEyeAt.x) / span);
+        }
         vec4 e;
         if (uForm > 0.5) {
           e = formedEye(t) * c.a;
@@ -1072,8 +1116,9 @@
     }`;
 
   class Renderer {
-    constructor() {
-      this.canvas = document.createElement('canvas');
+    constructor(direct = null) {
+      this.direct = direct;
+      this.canvas = direct?.canvas ?? document.createElement('canvas');
       const gl = this.canvas.getContext('webgl', {
         alpha: true,
         premultipliedAlpha: true,
@@ -1084,6 +1129,7 @@
       this.gl = gl;
       this.meshes = new Map();
       this.textures = new Map();
+      this.decoding = new Map();
       this.eyeGeos = new Map();
       this.floatMaps = new Map();
       this.shellMaps = new Map();
@@ -1144,6 +1190,7 @@
         uChibiFx: U('uChibiFx'),
         uCutoff: U('uCutoff'),
         uAlpha: U('uAlpha'),
+        uPortrait: U('uPortrait'),
         uEyeStyle: U('uEyeStyle'),
         uEyeMode: U('uEyeMode'),
         uEyeShift: U('uEyeShift'),
@@ -1182,6 +1229,7 @@
       gl.uniform1i(U('uFloat'), 2);
       gl.uniform3f(U('uFloatK'), 0, 0, 1);
       gl.uniform1i(U('uShellMap'), 3);
+      gl.uniform1i(U('uFringe'), 4);
       gl.uniform1f(U('uShellOn'), 0);
       gl.uniform1f(U('uShellRim'), 0);
       gl.uniform1f(U('uFlatPlane'), 0);
@@ -1236,35 +1284,62 @@
       }
     }
 
+    // Geometry and texture upload share a single decode per layer.
+    async withImage(src, consume) {
+      let ready = this.decoding.get(src);
+      if (!ready) {
+        ready = new Promise((resolve, reject) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error('bot-avatar: failed to load ' + src.slice(0, 64)));
+          img.src = src;
+        });
+        this.decoding.set(src, ready);
+      }
+      try {
+        return consume(await ready);
+      } finally {
+        if (this.decoding.get(src) === ready) this.decoding.delete(src);
+      }
+    }
+
+    // The directly displayed canvas never draws a list of avatars. Keep the
+    // previous frame alive until the new layers are ready, then retire its GPU data.
+    retainFrame(id, layers) {
+      const used = new Set(layers);
+      for (const url of this.textures.keys()) if (!used.has(url)) this.dropTexture(url);
+      for (const key of this.meshes.keys()) {
+        if (key !== id && key !== id + '|back') this.forget(key);
+      }
+    }
+
     // Resolves to a GL texture; shared between avatars with the same src.
     texture(src) {
       let t = this.textures.get(src);
       if (t) return t;
-      t = new Promise((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          const gl = this.gl;
-          const tex = gl.createTexture();
-          gl.bindTexture(gl.TEXTURE_2D, tex);
-          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-          const pot = (x) => (x & (x - 1)) === 0;
-          if (pot(img.width) && pot(img.height)) {
-            gl.generateMipmap(gl.TEXTURE_2D);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-          } else {
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-          }
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          resolve(tex);
-        };
-        img.onerror = () => reject(new Error(`bot-avatar: failed to load ${src.slice(0, 64)}`));
-        img.src = src;
+      t = this.withImage(src, img => {
+        const gl = this.gl;
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        const pot = (x) => (x & (x - 1)) === 0;
+        if (pot(img.width) && pot(img.height)) {
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        } else {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        }
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return tex;
       });
       this.textures.set(src, t);
+      t.catch(() => {
+        if (this.textures.get(src) === t) this.textures.delete(src);
+      });
       return t;
     }
 
@@ -1275,11 +1350,13 @@
       this.eyeGeos.delete(`1|${src}`);
       this.eyeGeos.delete(`2|${src}`);
       t.then((tex) => this.gl.deleteTexture(tex)).catch(() => {});
-      for (const [key, t2] of this.shellMaps)
-        if (key.endsWith(`|${src}`)) {
-          this.shellMaps.delete(key);
-          t2.then((tex) => tex && this.gl.deleteTexture(tex));
+      for (const maps of [this.shellMaps, this.floatMaps]) {
+        for (const [key, map] of maps) {
+          if (!key.endsWith(`|${src}`)) continue;
+          maps.delete(key);
+          map.then(tex => tex && this.gl.deleteTexture(tex));
         }
+      }
     }
 
     // The back shell's outline map for this back layer and head (see measureShellMap), as a
@@ -1289,32 +1366,22 @@
       const key = `${JSON.stringify([rig.head, rig.bumps ?? null, rig.backDepth ?? null, rig.faceWidth ?? 1])}|${src}`;
       let t = this.shellMaps.get(key);
       if (t) return t;
-      t = new Promise((resolve) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          try {
-            const map = measureShellMap(img, rig);
-            const gl = this.gl;
-            const tex = gl.createTexture();
-            gl.activeTexture(gl.TEXTURE3);
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SHELL_MAP, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, map);
-            gl.generateMipmap(gl.TEXTURE_2D);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); // angle wraps around
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            gl.activeTexture(gl.TEXTURE0);
-            resolve(tex);
-          } catch {
-            resolve(null);
-          }
-        };
-        img.onerror = () => resolve(null);
-        img.src = src;
-      });
+      t = this.withImage(src, img => {
+        const map = measureShellMap(img, rig);
+        const gl = this.gl;
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SHELL_MAP, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, map);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); // angle wraps around
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.activeTexture(gl.TEXTURE0);
+        return tex;
+      }).catch(() => null);
       this.shellMaps.set(key, t);
       return t;
     }
@@ -1327,19 +1394,9 @@
       const key = `${mode}|${src}`;
       let g = this.eyeGeos.get(key);
       if (g) return g;
-      g = new Promise((resolve) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          try {
-            resolve(measureEyes(img, mode));
-          } catch {
-            resolve(null);
-          }
-        };
-        img.onerror = () => resolve(null);
-        img.src = src;
-      });
+      g = this.withImage(src, img => {
+        return measureEyes(img, mode);
+      }).catch(() => null);
       this.eyeGeos.set(key, g);
       return g;
     }
@@ -1352,58 +1409,49 @@
       const key = `${blur}|${src}`;
       let t = this.floatMaps.get(key);
       if (t) return t;
-      t = new Promise((resolve) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          try {
-            const N = 128;
-            const cv = document.createElement('canvas');
-            cv.width = cv.height = N;
-            const cx = cv.getContext('2d', { willReadFrequently: true });
-            cx.drawImage(img, 0, 0, N, N);
-            const px = cx.getImageData(0, 0, N, N).data;
-            let a = new Float32Array(N * N);
-            for (let i = 0; i < N * N; i++) a[i] = px[i * 4 + 3] / 255;
-            // separable box blur ×3 ≈ gaussian
-            const r = Math.max(1, Math.round(blur * N));
-            const pass = (src2, horiz) => {
-              const out = new Float32Array(N * N);
-              for (let y = 0; y < N; y++)
-                for (let x = 0; x < N; x++) {
-                  let s2 = 0;
-                  for (let d = -r; d <= r; d++) {
-                    const xx = Math.min(N - 1, Math.max(0, (horiz ? x : y) + d));
-                    s2 += horiz ? src2[y * N + xx] : src2[xx * N + x];
-                  }
-                  out[y * N + x] = s2 / (2 * r + 1);
-                }
-              return out;
-            };
-            for (let k = 0; k < 3; k++) a = pass(pass(a, true), false);
-            const bytes = new Uint8Array(N * N);
-            for (let i = 0; i < N * N; i++) bytes[i] = Math.round(Math.min(1, a[i]) * 255);
-            const gl = this.gl;
-            const tex = gl.createTexture();
-            gl.activeTexture(gl.TEXTURE2);
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, N, N, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, bytes);
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            resolve(tex);
-          } catch {
-            resolve(null);
-          }
+      t = this.withImage(src, img => {
+        const N = 128;
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = N;
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(img, 0, 0, N, N);
+        const px = cx.getImageData(0, 0, N, N).data;
+        cv.width = 0;
+        let a = new Float32Array(N * N);
+        for (let i = 0; i < N * N; i++) a[i] = px[i * 4 + 3] / 255;
+        // separable box blur ×3 ≈ gaussian
+        const r = Math.max(1, Math.round(blur * N));
+        const pass = (src2, horiz) => {
+          const out = new Float32Array(N * N);
+          for (let y = 0; y < N; y++)
+            for (let x = 0; x < N; x++) {
+              let s2 = 0;
+              for (let d = -r; d <= r; d++) {
+                const xx = Math.min(N - 1, Math.max(0, (horiz ? x : y) + d));
+                s2 += horiz ? src2[y * N + xx] : src2[xx * N + x];
+              }
+              out[y * N + x] = s2 / (2 * r + 1);
+            }
+          return out;
         };
-        img.onerror = () => resolve(null);
-        img.src = src;
-      });
+        for (let k = 0; k < 3; k++) a = pass(pass(a, true), false);
+        const bytes = new Uint8Array(N * N);
+        for (let i = 0; i < N * N; i++) bytes[i] = Math.round(Math.min(1, a[i]) * 255);
+        const gl = this.gl;
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, N, N, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, bytes);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.activeTexture(gl.TEXTURE0);
+        return tex;
+      }).catch(() => null);
       this.floatMaps.set(key, t);
       return t;
     }
@@ -1493,8 +1541,9 @@
       // horizontal ÷ sqrt(1 + jelly) about the pivot (uJellyX) — identity at jelly = 0.
       const jelly = av.jelly || 0;
       const jellyActive = Math.abs(jelly) > 1e-4;
-      const moving = fx.roll !== 0 || fx.x !== 0 || fx.y !== 0 || fx.sy !== 0 || jellyActive;
-      const ra = moving ? fx.roll * DEG : 0;
+      const roll = fx.roll - (rig.portrait && !reduceMotion?.matches ? 0.14 * yaw : 0);
+      const moving = roll !== 0 || fx.x !== 0 || fx.y !== 0 || fx.sy !== 0 || jellyActive;
+      const ra = moving ? roll * DEG : 0;
       const squash = 1 + fx.sy;
       gl.uniform1f(loc.uMove, moving ? 1 : 0);
       gl.uniform3f(loc.uRoll, Math.cos(ra), Math.sin(ra), ra);
@@ -1512,7 +1561,24 @@
       // Grok-style thinking star-orbit bean eyes need the measured eye geometry too.
       const thinking = av.agentState === 'thinking' && eyeMode === 2 && !!geo;
       gl.uniform1f(loc.uForm, form ? 1 : 0);
-      gl.uniform1f(loc.uEyeStyle, wuwaEyes ? 1 : 0);
+      const portrait = wuwaEyes && eyes.at && av.hairTex && rig.portrait;
+      gl.uniform1f(loc.uEyeStyle, portrait ? 2 : wuwaEyes ? 1 : 0);
+      if (portrait) {
+        // Project a single binocular baseline before roll and squash. Curvature of
+        // the relief still moves the face, but cannot shear or pinch the irises.
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, av.hairTex);
+        gl.activeTexture(gl.TEXTURE0);
+        const [l, r, v] = eyes.at;
+        const h = rig.head;
+        const turn = Math.sin(yaw * DEG);
+        const nod = Math.sin(pitch * DEG);
+        const mid = (l + r) * 0.5;
+        const x = mid + turn * h.depth * portrait.depth + av.ex * 0.82;
+        const y = v - portrait.lift + nod * h.depth * 0.63 + av.ey * 0.82;
+        const half = (r - l) * 0.5 * portrait.spacing * (rig.faceWidth ?? 1) * (1 - 0.65 * turn * turn);
+        gl.uniform4f(loc.uPortrait, x - half, x + half, y, turn);
+      }
       gl.uniform4f(
         loc.uEyeExtra,
         hasExtraEye ? Math.max(0, Math.min(1, fx.wink || 0)) : 0,
@@ -1667,7 +1733,8 @@
       if (rig.faceShade != null) gl.uniform1f(loc.uShade, rig.faceShade);
       // Chibi face pass: blush warmth + thinking star-orbit phase (zeros = strict identity).
       gl.uniform4f(loc.uChibiFx, av.blushBoost || 0, thinking ? (av.fxClock || 0) * 0.85 + 0.01 : 0, 0, 0);
-      layer(av.tex, 0, eyes);
+      // Portrait shading only changes RGB. Skip eye and fringe samples in the depth pass.
+      layer(av.tex, 0, eyes && !portrait);
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
       gl.depthFunc(gl.LESS);
@@ -1676,6 +1743,7 @@
       gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
 
       // Pass 2: color with soft (antialiased) edges, no depth writes.
+      if (portrait) gl.uniform1f(loc.uEyeMode, eyeMode);
       gl.colorMask(true, true, true, true);
       gl.depthMask(false);
       gl.depthFunc(gl.LEQUAL);
@@ -1737,21 +1805,37 @@
         gl.uniform1f(loc.uSwing, swing);
       }
 
+      if (this.direct) return;
       // Viewport (0,0) is the bottom-left of the GL canvas.
       av.ctx.globalCompositeOperation = 'copy';
       av.ctx.drawImage(this.canvas, 0, this.canvas.height - h, w, h, 0, 0, w, h);
     }
 
     wake(av) {
+      if (av.suspended) return;
       this.active.add(av);
       if (!this.frame) {
         this.last = performance.now();
+        this.deadline = this.last;
         this.frame = requestAnimationFrame(this.tick);
       }
     }
 
     tick(now) {
-      const dt = Math.min((now - this.last) / 1000, 1 / 20);
+      // Keep the physics clock in elapsed seconds. Carry the deadline across refresh
+      // boundaries so non-divisible rates (e.g. 144 Hz -> 60 fps) don't drift.
+      const limit = this.direct?.maxFps;
+      if (limit > 0) {
+        if (now + 0.5 < this.deadline) {
+          this.frame = requestAnimationFrame(this.tick);
+          return;
+        }
+        const period = 1000 / limit;
+        this.deadline = now - this.deadline >= period ? now + period : this.deadline + period;
+      } else {
+        this.deadline = now;
+      }
+      const dt = Math.max(0, Math.min((now - this.last) / 1000, 1 / 20));
       this.last = now;
       for (const av of this.active) {
         if (av.step(dt)) this.active.delete(av);
@@ -1762,7 +1846,14 @@
   }
 
   let renderer = null;
-  const getRenderer = () => (renderer ??= new Renderer());
+  // One opt-in direct surface per document. Ordinary elements continue to share
+  // the offscreen renderer, even when embedded alongside the direct surface.
+  let directOwner = null;
+  const directRenderer = () => directOwner?.deref()?.surface;
+  const currentRenderer = av => av.direct ? av.surface : renderer;
+  const getRenderer = av => av.direct
+    ? (av.surface ??= new Renderer(av))
+    : (renderer ??= new Renderer());
 
   // ---------------------------------------------------------------------------
   // Pointer tracking (one window listener for "page" avatars)
@@ -2090,14 +2181,18 @@
     static define(id, pack) {
       if (!pack || !pack.rig || !pack.layers) throw new Error('bot-avatar: not an avatar pack');
       const old = packs[id];
-      rigs[id] = pack.rig;
+      const { portrait } = pack.rig;
+      const invalidPortrait = portrait && (!Number.isFinite(portrait.depth) ||
+        !Number.isFinite(portrait.lift) || !Number.isFinite(portrait.spacing) || portrait.spacing <= 0);
+      rigs[id] = invalidPortrait ? { ...pack.rig, portrait: null } : pack.rig;
       packs[id] = pack.layers;
       renderer?.forget(id);
+      directRenderer()?.forget(id);
       const loads = [];
       for (const el of document.querySelectorAll('bot-avatar')) if (el.rigName === id) loads.push(el.reset(!!old));
       // Free the textures of replaced layers once nothing draws with them anymore (another
       // id may share the same layers, e.g. a draft that was just saved under its own id).
-      if (old && renderer) Promise.all(loads).then(() => dropUnused(old));
+      if (old && (renderer || directRenderer())) Promise.all(loads).then(() => dropUnused(old));
     }
 
     // Forget a pack registered with define() and free its GPU memory. Safe to call while an
@@ -2113,6 +2208,7 @@
         delete packs[id];
         delete rigs[id];
         renderer?.forget(id);
+        directRenderer()?.forget(id);
         dropUnused(old);
       });
     }
@@ -2125,7 +2221,9 @@
       super();
       this.canvas = document.createElement('canvas');
       this.canvas.setAttribute('aria-hidden', 'true');
-      this.ctx = this.canvas.getContext('2d');
+      this.direct = typeof WeakRef === 'function' && this.hasAttribute('data-direct-webgl') && !directOwner?.deref();
+      if (this.direct) directOwner = new WeakRef(this);
+      this.ctx = this.direct ? null : this.canvas.getContext('2d');
       // gaze target (where we want to look), head pose, eye shift (UV) — each with velocity
       this.gy = this.gp = 0;
       this.yaw = this.pitch = this.vy = this.vp = 0;
@@ -2232,7 +2330,7 @@
       this.ro?.disconnect();
       removeEventListener('resize', this.onWindowResize);
       this.unbindTracking();
-      renderer?.active.delete(this);
+      currentRenderer(this)?.active.delete(this);
       clearTimeout(this.blinkTimer);
       this.blinkTimer = 0;
       // Actions don't survive being taken off the page (their promises resolve).
@@ -2246,7 +2344,7 @@
       if (!this.isConnected) return;
       if (name === 'rig' || name === 'pack') this.reset();
       else if (['src', 'eyes', 'hair', 'back', 'back-extra', 'front-extra'].includes(name)) this.load();
-      if (name === 'eye-style') renderer?.draw(this);
+      if (name === 'eye-style') currentRenderer(this)?.draw(this);
       if (name === 'track') {
         this.unbindTracking();
         this.bindTracking();
@@ -2299,22 +2397,21 @@
       if (!src) return;
       const token = (this.loading = {});
       try {
-        const r = getRenderer();
+        const r = getRenderer(this);
         const optional = (url) => (url ? r.texture(url).catch(() => null) : null);
-        const tex = await Promise.all([
-          r.texture(src),
-          optional(eyes),       // no eye layer → head turn only
-          optional(hair),       // no front-hair layer → no bangs parallax
-          optional(back),       // no back layer → src is the whole head
-          optional(backExtra),  // no rear floating extra → skip backExtra pass
-          optional(frontExtra), // no front translucent/crown extra → skip frontExtra pass
-        ]);
-        // where the eyes are, for the expressions (nothing to wait for the second time)
-        const floatTex = this.config.hairFloat && tex[2] ? await r.floatMap(src, this.config.hairFloat[0]) : null;
         const rig = this.config;
-        const shellMap = rig.backShell && tex[3] ? await r.shellMap(back, rig) : null;
-        const eyeGeo = tex[1] && this.config.eyes ? await r.eyeGeometry(eyes, this.config.eyes.mode === 'sprite' ? 2 : 1) : null;
+        const layers = [src, eyes, hair, back, backExtra, frontExtra];
+        const [tex, floatTex, shellMap, eyeGeo] = await Promise.all([
+          Promise.all([r.texture(src), ...layers.slice(1).map(optional)]),
+          rig.hairFloat && hair ? r.floatMap(src, rig.hairFloat[0]) : null,
+          rig.backShell && back ? r.shellMap(back, rig) : null,
+          eyes && rig.eyes ? r.eyeGeometry(eyes, rig.eyes.mode === 'sprite' ? 2 : 1) : null,
+        ]);
         if (token !== this.loading) return; // superseded by a newer load
+        if (this.isConnected && !this.canvas.isConnected) {
+          this.style.removeProperty('background');
+          this.append(this.canvas);
+        }
         [this.tex, this.eyesTex, this.hairTex, this.backTex, this.backExtraTex, this.frontExtraTex] = tex;
         this.eyeGeo = eyeGeo;
         this.floatTex = floatTex;
@@ -2322,13 +2419,16 @@
         this.shellMapFor = rig.head; // measured for this head; a redefined rig waits for its own
         [this.ex, this.ey] = this.eyeTarget();
         r.draw(this);
+        if (this.direct) r.retainFrame(this.rigName, layers);
         if (this.busy()) r.wake(this); // actions asked for before the layers were there
         this.dispatchEvent(new Event('load'));
       } catch (err) {
+        if (token !== this.loading) return;
         console.error(err);
         // No WebGL (or a tainted image): show the flat drawing instead.
         this.canvas.remove();
         const flat = this.getAttribute('fallback') || pk?.flat || src;
+        this.dispatchEvent(new CustomEvent('avatar-fallback', { detail: { flat, zoom: zoomOf(this.config) } }));
         this.style.background = `center / ${(zoomOf(this.config) * 100).toFixed(1)}% no-repeat url("${flat}")`;
       }
     }
@@ -2345,7 +2445,7 @@
           this.ctx.imageSmoothingEnabled = true;
           if ('imageSmoothingQuality' in this.ctx) this.ctx.imageSmoothingQuality = 'high';
         }
-        renderer?.draw(this);
+        currentRenderer(this)?.draw(this);
       }
     }
 
@@ -2374,7 +2474,7 @@
       this.vLock = 0;
       this.backExtraYaw = this.lockYaw;
       this.vBackExtra = 0;
-      renderer?.draw(this);
+      currentRenderer(this)?.draw(this);
     }
 
     // Look toward a viewport point. The gaze saturates smoothly with distance, so the
@@ -2417,7 +2517,7 @@
     setGaze(yaw, pitch) {
       this.gy = yaw;
       this.gp = pitch;
-      if (this.tex) getRenderer().wake(this);
+      if (this.tex) getRenderer(this).wake(this);
     }
 
     // Advance the actions and the springs; returns true once everything has settled.
@@ -2521,7 +2621,7 @@
           if (layer === 'action') this.fading.push(Object.assign(old, { fade: 0 }));
         }
         this.layers[layer] = { clip, t: 0, end: clipDuration(clip), from: { ...this.fx }, done };
-        if (this.tex) getRenderer().wake(this);
+        if (this.tex) getRenderer(this).wake(this);
       });
     }
 
@@ -2536,7 +2636,7 @@
       if (this.tex && this.isConnected) {
         const clip = expressionClip(from, to);
         this.layers.expr = { clip, t: 0, end: clipDuration(clip), from, done() {} };
-        getRenderer().wake(this);
+        getRenderer(this).wake(this);
       } else {
         this.fx = this.computeFx();
       }
@@ -2552,7 +2652,7 @@
       this.blushBoost = Math.min(0.75, this.blushBoost + s * 2.2);
       this.flapEnergy = Math.min(1.0, this.flapEnergy + 0.85);
       this.twinkleEnergy = Math.min(1.0, this.twinkleEnergy + 0.95);
-      if (this.tex) getRenderer().wake(this);
+      if (this.tex) getRenderer(this).wake(this);
     }
 
     /** Feed a 0..1 real-time voice / music amplitude envelope: the mouthless dango head
@@ -2561,7 +2661,7 @@
       const a = Math.max(0, Math.min(1, Number(amp) || 0));
       this.jellyTarget = a * 0.11;
       if (a > 0.01) this.twinkleEnergy = Math.max(this.twinkleEnergy, a * 0.65);
-      if (this.tex) getRenderer().wake(this);
+      if (this.tex) getRenderer(this).wake(this);
     }
 
     /** Set the AI assistant state: 'idle' | 'thinking' | 'speaking'. 'thinking' swaps the
@@ -2574,7 +2674,7 @@
       if (next === 'idle') this.jellyTarget = 0;
       if (prev === 'thinking' && next !== 'thinking') this.play('blink');
       if (next !== 'idle') this.twinkleEnergy = Math.max(this.twinkleEnergy, 0.8);
-      if (this.tex) getRenderer().wake(this);
+      if (this.tex) getRenderer(this).wake(this);
     }
 
     /** Optional music-beat groove mode: 0 (default) = fully off, so the zero-idle-RAF
@@ -2586,7 +2686,7 @@
       this.grooveBpm = val;
       this.groovePhase = 0;
       if (val === 0) this.jellyTarget = 0;
-      if (this.tex) getRenderer().wake(this);
+      if (this.tex) getRenderer(this).wake(this);
     }
 
     busy() {
@@ -2666,13 +2766,22 @@
       ];
     }
 
+    setSuspended(value) {
+      if (!!this.suspended === !!value) return;
+      this.suspended = !!value;
+      this.scheduleBlink();
+      const r = currentRenderer(this);
+      if (this.suspended) r?.active.delete(this);
+      else if (this.tex && this.isConnected) r?.wake(this);
+    }
+
     // Blink now and then (not with `pose` — static —, blink="off", or reduced motion), only
     // while on screen.
     scheduleBlink() {
       clearTimeout(this.blinkTimer);
       this.blinkTimer = 0;
       const off = ['off', 'false', 'none'].includes(this.getAttribute('blink'));
-      if (!this.isConnected || off || this.hasAttribute('pose')) return;
+      if (this.suspended || !this.isConnected || off || this.hasAttribute('pose')) return;
       this.blinkTimer = setTimeout(() => {
         const b = this.getBoundingClientRect();
         const onScreen = b.width > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight && b.left < innerWidth;
@@ -2690,7 +2799,7 @@
       this.fx = this.computeFx();
       this.lockYaw = this.headPose()[0];
       this.backExtraYaw = this.lockYaw;
-      renderer?.draw(this);
+      currentRenderer(this)?.draw(this);
     }
   }
 
@@ -2729,9 +2838,13 @@
   }
 
   function dropUnused(layers) {
-    if (!renderer) return;
+    if (!renderer && !directRenderer()) return;
     const inUse = new Set(Object.values(packs).flatMap((l) => Object.values(l)));
-    for (const url of Object.values(layers)) if (url && !inUse.has(url)) renderer.dropTexture(url);
+    for (const url of Object.values(layers)) {
+      if (!url || inUse.has(url)) continue;
+      renderer?.dropTexture(url);
+      directRenderer()?.dropTexture(url);
+    }
   }
 
   // Base styles: the element is the layout box; the canvas bleeds past it.

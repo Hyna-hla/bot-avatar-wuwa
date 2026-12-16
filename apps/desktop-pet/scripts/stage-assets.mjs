@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { stylePortrait } from './portrait.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,9 @@ fs.copyFileSync(
 const srcAvatarsDir = path.join(repoRoot, 'avatars/wuwa');
 const packFiles = fs.readdirSync(srcAvatarsDir).filter((f) => f.endsWith('.json'));
 for (const file of packFiles) {
-  fs.copyFileSync(path.join(srcAvatarsDir, file), path.join(avatarsOutDir, file));
+  const pack = JSON.parse(fs.readFileSync(path.join(srcAvatarsDir, file), 'utf8'));
+  const styled = stylePortrait(path.basename(file, '.json'), pack);
+  fs.writeFileSync(path.join(avatarsOutDir, file), JSON.stringify(styled));
 }
 
 // 3. Generate a crisp Resonator 4-point Tacet-Star PNG icon for System Tray & App Window
