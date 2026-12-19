@@ -19,9 +19,14 @@ const path = require('node:path');
 const {
   sanitizeSettingsPatch,
   validateLlmConfig,
-  normalizeLoopbackBaseUrl,
   describePomodoro,
 } = require('./control.cjs');
+
+const { dockAt, dockLayout, slideDock } = require('./edge.cjs');
+const { presets, sameEndpoint } = require('./providers.cjs');
+let sessionKey = '';
+let chatRevision = 0;
+let connectionTest;
 
 const BUILTIN_CHARACTERS = [
   { id: 'shorekeeper', name: '守岸人 (Shorekeeper)', greet: '我会一直在这里守望你。', builtin: true },
@@ -78,7 +83,7 @@ function isStrictlyLocalUrl(rawUrl) {
 
 /**
  * Phase 13: Electron 全局断网护栏 — 渲染进程发出的一切非回环请求物理级硬阻断。
- * （主进程 fetch 本机 Ollama/LM Studio 不经 webRequest，不受影响。）
+ * 模型请求仅由主进程按用户配置发出。
  */
 function installPureLocalNetworkGuard() {
   const { session } = require('electron');
@@ -711,6 +716,7 @@ function computeDualPetResonance(rectA, rectB) {
 }
 
 function checkBuddyProximity(force = false) {
+  if (state.dock || state.buddy.dock) return;
   if (!win || win.isDestroyed() || !buddyWin || buddyWin.isDestroyed()) return;
   const now = Date.now();
   if (!force && now - lastResonanceAt < 18000) return;
@@ -740,6 +746,10 @@ function rendererState(isBuddy = false) {
     character,
     characterName: meta ? meta.name : character,
     size, isBuddy,
+    peek: currentDock(isBuddy ? state.buddy : state)?.peek || null,
+    chatRevision,
+    provider: presets[state.llmConfig.provider].label,
+    chatReady: state.llmConfig.enabled && Boolean(sessionKey),
     packVersion: packVersions.get(character) || 0,
     followCursor: state.followCursor,
     maxFps: state.maxFps,
@@ -776,7 +786,9 @@ function spawnOrCloseBuddyWindow(enable) {
   const span = winSpanFor(sz);
   const rawX = typeof state.buddy.x === 'number' ? state.buddy.x : Math.max(20, mainBounds.x - span + 24);
   const rawY = typeof state.buddy.y === 'number' ? state.buddy.y : mainBounds.y + 16;
-  const pos = clampToVisibleDisplays(rawX, rawY, span);
+  const pos = currentDock(state.buddy) || clampToVisibleDisplays(rawX, rawY, span);
+  state.buddy.x = pos.x;
+  state.buddy.y = pos.y;
 
   const buddy = createPetWindow(pos, span, true);
   buddyWin = buddy;
@@ -813,7 +825,9 @@ function setBuddySize(size) {
   if (buddyWin && !buddyWin.isDestroyed()) {
     const span = winSpanFor(sz);
     const b = buddyWin.getBounds();
-    const pos = clampToVisibleDisplays(b.x, b.y, span);
+    const pos = currentDock(state.buddy) || clampToVisibleDisplays(b.x, b.y, span);
+    state.buddy.x = pos.x;
+    state.buddy.y = pos.y;
     buddyWin.setBounds({ x: pos.x, y: pos.y, width: span, height: span });
     pushBuddyState();
   }
@@ -903,7 +917,7 @@ function startWindowPerchLoop() {
   if (perchTimer) clearInterval(perchTimer);
   if (!state.perchOnActiveWindow || !getUser32Bindings()) return;
   perchTimer = setInterval(() => {
-    if (!state.perchOnActiveWindow || dragOffset || petHidden || Date.now() < perchPauseUntil) return;
+    if (state.dock || !state.perchOnActiveWindow || dragOffset || petHidden || Date.now() < perchPauseUntil) return;
     if (!win || win.isDestroyed()) return;
     const u32 = getUser32Bindings();
     if (!u32) return;
@@ -932,17 +946,76 @@ function startWindowPerchLoop() {
     // 柔和阻尼滑翔过去，到位瞬间触发一次轻巧的落稳果冻软弹
     const stepX = cur.x + Math.round((target.x - cur.x) * 0.35);
     const stepY = cur.y + Math.round((target.y - cur.y) * 0.35);
-    win.setPosition(stepX, stepY, false);
+    movePet(win, stepX, stepY, disp.scaleFactor);
     state.x = stepX;
     state.y = stepY;
     if (Math.hypot(target.x - stepX, target.y - stepY) <= 6) {
-      win.setPosition(target.x, target.y, false);
+      movePet(win, target.x, target.y, disp.scaleFactor);
       state.x = target.x;
       state.y = target.y;
       saveSettings();
       win.webContents.send('pet:bridge-cmd', { type: 'poke', strength: 0.12 });
     }
   }, 180);
+}
+
+function currentDock(pet) {
+  if (!pet.dock) return null;
+  const display = screen.getAllDisplays().find(d => d.id === pet.dock.display) || screen.getPrimaryDisplay();
+  return dockLayout(pet.dock, display.workArea, winSpanFor(pet.size), pet.size);
+}
+
+function petFor(target) {
+  return target === buddyWin ? state.buddy : state;
+}
+
+// At fractional Windows DPI, setPosition can repeatedly round the previous
+// size up. Supply the original span at those scales and at screen seams.
+function movePet(target, nx, ny, scale) {
+  if (!Number.isInteger(scale)) {
+    const span = winSpanFor(petFor(target).size);
+    target.setBounds({ x: nx, y: ny, width: span, height: span }, false);
+  } else if (target === win) {
+    win.setPosition(nx, ny, false);
+  } else {
+    target.setPosition(nx, ny, false);
+  }
+}
+
+function placePet(target, dock, pos, animate = true) {
+  const pet = petFor(target);
+  const before = target.getBounds();
+  pet.dock = dock;
+  const dest = currentDock(pet) || pos || before;
+  pet.x = dest.x;
+  pet.y = dest.y;
+  if (dest.x !== before.x || dest.y !== before.y) movePet(target, dest.x, dest.y);
+  // Offset the old on-screen pose by the change in window origin before easing to the new one.
+  const shift = animate ? { x: before.x - dest.x, y: before.y - dest.y } : null;
+  sendPetState(target, shift);
+  cursor.invalidate(target);
+  saveSettings();
+}
+
+function restorePet(target) {
+  if (!target || target.isDestroyed() || !petFor(target).dock) return;
+  perchPauseUntil = Date.now() + 25000;
+  placePet(target, null);
+}
+
+function snapNearest(target) {
+  const b = target.getBounds();
+  const center = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+  placePet(target, dockAt(screen.getDisplayNearestPoint(center), center, center, petFor(target).size, true));
+}
+
+function refreshDisplays() {
+  for (const target of [win, buddyWin]) {
+    if (!target || target.isDestroyed() || target === dragTarget) continue;
+    const pet = petFor(target);
+    const b = target.getBounds();
+    placePet(target, pet.dock, clampToVisibleDisplays(b.x, b.y, b.width), false);
+  }
 }
 
 function clampToVisibleDisplays(x, y, span) {
@@ -1004,7 +1077,7 @@ function importCustomPackContent(fileName, rawJson) {
 
 // ---------------------------------------------------------------------------
 // Phase 7: native AI resonance chat — built-in personas, SillyTavern card import,
-// loopback-only LLM calls (Ollama / LM Studio). Zero cloud endpoints by design.
+// optional external chat with separate per-window histories.
 // ---------------------------------------------------------------------------
 const BUILTIN_PERSONAS = {
   shorekeeper: '你是《鸣潮》的黑海岸守护者「守岸人」。性格温柔、安静、克制而深情，称呼用户为“漂泊者”，说话带有淡淡的星海与蝴蝶意象。',
@@ -1083,12 +1156,15 @@ const chats = new WeakMap();
 
 function bindChat(target, snapshot) {
   const chat = chats.get(target);
-  chat.bind(snapshot.character, snapshot.packVersion, state.customPersonas[snapshot.character]);
+  if (chat.bind(snapshot.character, snapshot.packVersion, state.customPersonas[snapshot.character])) {
+    target.webContents.send('pet:chat-reset');
+  }
   return chat;
 }
 
-function sendPetState(target) {
+function sendPetState(target, shift) {
   const snapshot = rendererState(target === buddyWin);
+  if (shift) snapshot.shift = shift;
   bindChat(target, snapshot);
   target.webContents.send('pet:state', snapshot);
 }
@@ -1098,10 +1174,8 @@ function askPetLLM(target, userMessage) {
   const snapshot = rendererState(target === buddyWin);
   const id = snapshot.character;
   const persona = state.customPersonas[id]?.systemPrompt || BUILTIN_PERSONAS[id] || BUILTIN_PERSONAS.shorekeeper;
-  const wp = computeWaveplates();
-  const context = wp.active ? '当前波片 ' + wp.current + '/240，' + wp.etaText : '';
-  return bindChat(target, snapshot).ask(userMessage, state.llmConfig,
-    [persona, context, CHIBI_FORMAT_INSTRUCTION].join('\n'));
+  return bindChat(target, snapshot).ask(userMessage, { ...state.llmConfig, apiKey: sessionKey },
+    [persona, CHIBI_FORMAT_INSTRUCTION].join('\n'));
 }
 
 async function promptImportPackDialog() {
@@ -1152,15 +1226,13 @@ function setPetSize(newSize) {
   if (!win || win.isDestroyed()) return;
   const oldBounds = win.getBounds();
   const centerX = oldBounds.x + oldBounds.width / 2;
-  const bottomY = oldBounds.y + oldBounds.height;
+  const centerY = oldBounds.y + oldBounds.height / 2;
   const newSpan = winSpanFor(clamped);
-  const nextX = Math.round(centerX - newSpan / 2);
-  const nextY = Math.round(bottomY - newSpan);
-
   state.size = clamped;
-  state.x = nextX;
-  state.y = nextY;
-  win.setBounds({ x: nextX, y: nextY, width: newSpan, height: newSpan });
+  const pos = currentDock(state) || clampToVisibleDisplays(Math.round(centerX - newSpan / 2), Math.round(centerY - newSpan / 2), newSpan);
+  state.x = pos.x;
+  state.y = pos.y;
+  win.setBounds({ x: pos.x, y: pos.y, width: newSpan, height: newSpan });
   saveSettings();
   pushStateToRenderer();
   rebuildTrayMenu();
@@ -1267,7 +1339,9 @@ function buildSettingsSnapshot() {
       grooveBpm: state.grooveBpm,
       bridgeEnabled: state.bridgeEnabled,
       bridgePort: state.bridgePort,
-      llmConfig: { ...state.llmConfig },
+      llmConfig: { ...state.llmConfig, hasKey: Boolean(sessionKey) },
+      presets,
+      edgeSnap: state.edgeSnap,
       perchOnActiveWindow: Boolean(state.perchOnActiveWindow),
       buddyEnabled: Boolean(state.buddy?.enabled),
       buddyCharacter: state.buddy?.character || 'rover-female',
@@ -1322,6 +1396,7 @@ function openSettingsWindow() {
   });
   settingsWin.on('focus', () => sendSettingsSnapshot());
   settingsWin.on('closed', () => {
+    connectionTest?.cancel();
     settingsWin = null;
   });
   settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1329,30 +1404,23 @@ function openSettingsWindow() {
   settingsWin.loadFile(path.join(__dirname, 'settings.html'));
 }
 
-// Loopback-only model discovery (Ollama / LM Studio expose GET /v1/models).
-async function probeLocalModels(config) {
-  const base = normalizeLoopbackBaseUrl(config?.baseUrl);
-  if (!base) return { ok: false, error: '仅支持本机回环 http://127.0.0.1 或 http://localhost', models: [] };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
-  try {
-    const headers = {};
-    if (config?.apiKey) headers.Authorization = 'Bearer ' + config.apiKey;
-    const res = await fetch(base + '/models', { signal: controller.signal, redirect: 'error', headers });
-    if (!res.ok) return { ok: false, error: '模型服务返回 HTTP ' + res.status, models: [] };
-    const json = await res.json();
-    const models = Array.isArray(json?.data)
-      ? json.data.map((item) => (typeof item === 'string' ? item : item?.id)).filter(Boolean).slice(0, 80)
-      : [];
-    return { ok: true, models };
-  } catch (error) {
-    const reason = error?.name === 'AbortError'
-      ? '连接超时，请确认本机模型服务已启动'
-      : `无法连接（${error?.code || error?.message || error}）`;
-    return { ok: false, error: reason, models: [] };
-  } finally {
-    clearTimeout(timer);
-  }
+function resetChatSessions() {
+  chatRevision++;
+  for (const target of [win, buddyWin]) chats.get(target)?.reset();
+  connectionTest?.cancel();
+}
+
+async function testConnection(config) {
+  const checked = validateLlmConfig(config, state.llmConfig);
+  if (!checked.ok) return checked;
+  const apiKey = checked.apiKey || (sameEndpoint(checked.value, state.llmConfig) ? sessionKey : '');
+  connectionTest?.cancel();
+  const test = createChat({ dispatch() {}, timeout: 20000 });
+  connectionTest = test;
+  // Exercise the actual route and model without sending a persona or chat history.
+  const result = await test.ask('ping', { ...checked.value, enabled: true, apiKey }, 'Reply with OK.');
+  if (connectionTest === test) connectionTest = null;
+  return result.ok ? { ok: true } : result;
 }
 
 function applySettingsUpdate(patch) {
@@ -1365,6 +1433,15 @@ function applySettingsUpdate(patch) {
   let needAudio = false;
   let needTray = false;
 
+  if (clean.llmConfig) {
+    const next = clean.llmConfig;
+    const key = next.enabled ? clean.apiKey || (sameEndpoint(next, state.llmConfig) ? sessionKey : '') : '';
+    if (next.enabled && !key) return { ok: false, error: '请填写所选接口的 API Key' };
+    sessionKey = key;
+    state.llmConfig = next;
+    resetChatSessions();
+    needState = needTray = true;
+  }
   if (clean.character !== undefined && clean.character !== state.character) {
     setCharacter(clean.character, true);
   }
@@ -1382,6 +1459,11 @@ function applySettingsUpdate(patch) {
   if (assign('maxFps')) needState = true;
   if (assign('followCursor')) needState = true;
   assign('ambientIdle');
+  if (assign('edgeSnap') && !state.edgeSnap) {
+    restorePet(win);
+    restorePet(buddyWin);
+    state.buddy.dock = null;
+  }
   if (assign('showHudPill')) needHud = true;
   if (assign('sfxMute')) needAudio = true;
   if (assign('ttsMode')) needAudio = true;
@@ -1391,10 +1473,6 @@ function applySettingsUpdate(patch) {
     state.bridgePort = clean.bridgePort;
     if (state.bridgeEnabled) startBridgeServer();
     needTray = true;
-  }
-  if (clean.llmConfig !== undefined) {
-    if (JSON.stringify(clean.llmConfig) !== JSON.stringify(state.llmConfig)) needTray = true;
-    state.llmConfig = clean.llmConfig;
   }
   if (clean.autoGhostInGame !== undefined && clean.autoGhostInGame !== state.autoGhostInGame) {
     state.autoGhostInGame = clean.autoGhostInGame;
@@ -1459,10 +1537,13 @@ function resetAllSettingsToDefaults() {
     size: state.size,
     x: state.x,
     y: state.y,
+    dock: state.dock,
     customPersonas: state.customPersonas,
   };
   const fresh = normalizeSettings(keep, allCharacters());
   Object.assign(state, fresh);
+  sessionKey = '';
+  resetChatSessions();
   pomodoroEndsAt = 0;
   clearInterval(pomodoroTickTimer);
   pomodoroTickTimer = null;
@@ -1495,10 +1576,8 @@ async function handleSettingsAction(action, payload) {
       if (!win || win.isDestroyed()) return { ok: false, error: '桌宠窗口不可用' };
       const span = winSpanFor(state.size);
       const pos = defaultCornerPosition(span);
-      state.x = pos.x;
-      state.y = pos.y;
-      win.setBounds({ x: pos.x, y: pos.y, width: span, height: span });
-      saveSettings();
+      placePet(win, null, pos, false);
+      perchPauseUntil = Date.now() + 25000;
       return { ok: true, snapshot: buildSettingsSnapshot() };
     }
     case 'open-packs':
@@ -1542,6 +1621,7 @@ async function handleSettingsAction(action, payload) {
 function setPetVisible(visible, announce = true) {
   if (!win || win.isDestroyed()) return;
   petHidden = !visible;
+  if (petHidden && dragTarget) finishDrag();
   for (const target of [win, buddyWin]) {
     if (!target || target.isDestroyed()) continue;
     if (visible) target.showInactive();
@@ -1565,12 +1645,40 @@ function togglePetHidden() {
   setPetVisible(petHidden);
 }
 
-function openChatFromHotkey() {
-  if (!win || win.isDestroyed()) return;
+function openChat(target) {
+  if (!target || target.isDestroyed()) return;
   if (petHidden) setPetVisible(true, false);
-  win.webContents.send('pet:toggle-chat');
-  win.show();
-  win.focus();
+  restorePet(target);
+  target.webContents.send('pet:toggle-chat');
+  target.show();
+  target.focus();
+}
+
+function openChatFromHotkey() {
+  openChat(win);
+}
+
+function petMenu(target) {
+  const pet = petFor(target);
+  const buddy = target === buddyWin;
+  return [
+    { label: '和我聊天', click: () => openChat(target) },
+    { label: pet.dock ? '回到桌面' : '靠边探头', visible: state.edgeSnap,
+      click: () => pet.dock ? restorePet(target) : snapNearest(target) },
+    { label: '互动', submenu: [
+      ...[['snack', '喂点心'], ['cuddle', '贴一贴'], ['cheer', '打气'], ['starry', '星星眼'], ['doze', '打个盹']].map(
+        ([clip, label]) => ({ label, click: () => target.webContents.send('pet:play', clip) })),
+    ] },
+    { label: '切换角色', submenu: allCharacters().map(c => ({
+      label: c.name, type: 'radio', checked: c.id === pet.character,
+      click: () => buddy ? applySettingsUpdate({ buddyCharacter: c.id }) : setCharacter(c.id),
+    })) },
+    { type: 'separator' },
+    { label: '控制中心…', click: openSettingsWindow },
+    { label: '更多选项', submenu: buildMenuTemplate() },
+    { label: '隐藏桌宠', click: togglePetHidden },
+    { label: '退出', click: () => app.quit() },
+  ];
 }
 
 function buildMenuTemplate() {
@@ -1799,50 +1907,10 @@ function buildMenuTemplate() {
       ],
     },
     {
-      label: '🤖 AI 共鸣对话设置',
+      label: '对话与人设',
       submenu: [
-        {
-          label: '💬 打开对话胶囊 (Alt+Space)',
-          click: () => {
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('pet:toggle-chat');
-              win.focus();
-            }
-          },
-        },
-        { type: 'separator' },
-        {
-          label: `当前接口：${(state.llmConfig && state.llmConfig.model) || 'qwen2.5:7b'}（纯本地回环）`,
-          enabled: false,
-        },
-        {
-          label: '预设：本地 Ollama (127.0.0.1:11434 / qwen2.5:7b)',
-          type: 'radio',
-          checked: String(state.llmConfig?.baseUrl || '').includes('11434'),
-          click: () => {
-            state.llmConfig = Object.assign({}, state.llmConfig, {
-              enabled: true,
-              baseUrl: 'http://127.0.0.1:11434/v1',
-              model: 'qwen2.5:7b',
-            });
-            saveSettings();
-            rebuildTrayMenu();
-          },
-        },
-        {
-          label: '预设：本地 LM Studio / llama.cpp (127.0.0.1:1234)',
-          type: 'radio',
-          checked: String(state.llmConfig?.baseUrl || '').includes('1234'),
-          click: () => {
-            state.llmConfig = Object.assign({}, state.llmConfig, {
-              enabled: true,
-              baseUrl: 'http://127.0.0.1:1234/v1',
-              model: 'local-model',
-            });
-            saveSettings();
-            rebuildTrayMenu();
-          },
-        },
+        { label: '和桌宠聊天', click: openChatFromHotkey },
+        { label: '配置外接模型…', click: openSettingsWindow },
         { type: 'separator' },
         {
           label: '🎭 重置当前角色为内置原味人设',
@@ -1955,15 +2023,7 @@ function buildMenuTemplate() {
     },
     {
       label: '重置到屏幕右下角',
-      click: () => {
-        if (!win || win.isDestroyed()) return;
-        const span = winSpanFor(state.size);
-        const pos = defaultCornerPosition(span);
-        state.x = pos.x;
-        state.y = pos.y;
-        win.setBounds({ x: pos.x, y: pos.y, width: span, height: span });
-        saveSettings();
-      },
+      click: () => handleSettingsAction('reset-position'),
     },
     {
       label: isPortableModeActive() ? '💾 绿色便携模式（已启用 ./data）' : '💾 切换为绿色便携模式（迁移至 ./data）',
@@ -2057,43 +2117,46 @@ function syncGhostMode() {
   cursor.invalidate();
 }
 
-function startHighFpsDragLoop() {
-  clearInterval(dragTimer);
-  // 240Hz ultra-low-latency Win32 SetWindowPos loop during active drag (zero setBounds layout invalidation, zero IPC!)
-  // 记录起点屏幕的 scaleFactor：跨混合 DPI 屏幕拖拽时做一次 setBounds 校准，防止窗口膨胀/漂移
-  const startCursor = screen.getCursorScreenPoint();
-  let lastScale = screen.getDisplayNearestPoint(startCursor).scaleFactor;
-  dragTimer = setInterval(() => {
-    const isBuddy = dragTarget && dragTarget === buddyWin;
-    const target = dragTarget;
-    if (!dragOffset || !target || target.isDestroyed()) {
-      finishDrag();
+function moveDrag(pt) {
+  const target = dragTarget;
+  const pet = petFor(target);
+  const drag = dragOffset;
+  if (!drag.moved && Math.hypot(pt.x - drag.start.x, pt.y - drag.start.y) <= 5) return;
+  drag.moved = true;
+  const span = winSpanFor(pet.size);
+  if (pet.dock && drag.dock) {
+    const next = slideDock(drag.dock, drag.area, drag.start, pt);
+    if (next) {
+      if (pet.dock.ratio === next.ratio) return;
+      const old = dockLayout(pet.dock, drag.area, span, pet.size);
+      const pos = dockLayout(next, drag.area, span, pet.size);
+      pet.dock = next;
+      if (pet.x !== pos.x || pet.y !== pos.y) {
+        pet.x = pos.x;
+        pet.y = pos.y;
+        movePet(target, pos.x, pos.y, drag.scale);
+      }
+      if (old.peek.along !== pos.peek.along) sendPetState(target);
       return;
     }
-    const pt = screen.getCursorScreenPoint();
-    const nx = Math.round(pt.x - dragOffset.dx);
-    const ny = Math.round(pt.y - dragOffset.dy);
-    const curX = isBuddy ? state.buddy.x : state.x;
-    const curY = isBuddy ? state.buddy.y : state.y;
-    if (nx !== curX || ny !== curY) {
-      if (isBuddy) {
-        state.buddy.x = nx;
-        state.buddy.y = ny;
-      } else {
-        state.x = nx;
-        state.y = ny;
-      }
-      const curScale = screen.getDisplayNearestPoint(pt).scaleFactor;
-      if (curScale !== lastScale) {
-        lastScale = curScale;
-        const span = winSpanFor(isBuddy ? state.buddy.size : state.size);
-        target.setBounds({ x: nx, y: ny, width: span, height: span }, false);
-      } else if (isBuddy) {
-        buddyWin.setPosition(nx, ny, false);
-      } else {
-        win.setPosition(nx, ny, false);
-      }
-    }
+    drag.dx = drag.dy = span / 2;
+    placePet(target, null, { x: Math.round(pt.x - drag.dx), y: Math.round(pt.y - drag.dy) });
+  }
+  const nx = Math.round(pt.x - drag.dx);
+  const ny = Math.round(pt.y - drag.dy);
+  if (nx === pet.x && ny === pet.y) return;
+  pet.x = nx;
+  pet.y = ny;
+  const scale = screen.getDisplayNearestPoint(pt).scaleFactor;
+  movePet(target, nx, ny, scale === drag.scale ? scale : undefined);
+  drag.scale = scale;
+}
+
+function startHighFpsDragLoop() {
+  clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    if (!dragTarget || dragTarget.isDestroyed()) return finishDrag();
+    moveDrag(screen.getCursorScreenPoint());
   }, 4);
 }
 
@@ -2140,10 +2203,10 @@ function createWindow() {
   scanCustomCharacters();
   state = settings.load(allCharacters());
   const span = winSpanFor(state.size);
-  const pos =
+  const pos = currentDock(state) || (
     state.x != null && state.y != null
       ? clampToVisibleDisplays(state.x, state.y, span)
-      : defaultCornerPosition(span);
+      : defaultCornerPosition(span));
   state.x = pos.x;
   state.y = pos.y;
 
@@ -2153,9 +2216,7 @@ function createWindow() {
     pushStateToRenderer();
     syncAudio(win);
     if (state.grooveBpm > 0) dispatchBridgeCommand({ groove: state.grooveBpm });
-    const chars = allCharacters();
-    const charMeta = chars.find((c) => c.id === state.character) || chars[0];
-    win.webContents.send('pet:toast', charMeta.greet);
+    if (!state.dock) win.webContents.send('pet:play', 'greet');
     restorePomodoro();
   });
 }
@@ -2167,6 +2228,7 @@ function setPowerPause(reason, paused) {
   else pauses.delete(reason);
   if (wasPaused === (pauses.size > 0)) return;
   if (pauses.size) {
+    connectionTest?.cancel();
     if (dragTarget) finishDrag();
     cursor.stop();
     gameWatch.stop();
@@ -2212,6 +2274,7 @@ if (gotLock) app.whenReady().then(() => {
   powerMonitor.on('suspend', () => setPowerPause('sleep', true));
   powerMonitor.on('resume', () => setPowerPause('sleep', false));
   createWindow();
+  for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refreshDisplays);
   createTray();
   cursor.start();
   startCompanionLoop();
@@ -2244,7 +2307,7 @@ if (gotLock) app.whenReady().then(() => {
     try {
       fallbackOk = globalShortcut.register('CommandOrControl+Shift+C', openChatFromHotkey);
     } catch {}
-    activeShortcuts.chat = fallbackOk ? 'Ctrl+Shift+C' : '未注册（Dock 💬）';
+    activeShortcuts.chat = fallbackOk ? 'Ctrl+Shift+C' : '未注册，请用右键菜单';
   }
   sendSettingsSnapshot();
 });
@@ -2314,14 +2377,15 @@ ipcMain.on('pet:open-settings', () => openSettingsWindow());
 // ---------------------------------------------------------------------------
 // Control Center IPC (settings window only sends validated patches)
 // ---------------------------------------------------------------------------
-ipcMain.handle('settings:get', () => buildSettingsSnapshot());
+ipcMain.handle('settings:get', ev => ev.sender === settingsWin?.webContents ? buildSettingsSnapshot() : null);
 
 ipcMain.on('settings:close', (ev) => {
   const target = BrowserWindow.fromWebContents(ev.sender);
   if (target && target === settingsWin) target.close();
 });
 
-ipcMain.handle('settings:update', (_ev, patch) => {
+ipcMain.handle('settings:update', (ev, patch) => {
+  if (ev.sender !== settingsWin?.webContents) return { ok: false };
   try {
     return applySettingsUpdate(patch);
   } catch (error) {
@@ -2329,7 +2393,8 @@ ipcMain.handle('settings:update', (_ev, patch) => {
   }
 });
 
-ipcMain.handle('settings:action', async (_ev, action, payload) => {
+ipcMain.handle('settings:action', async (ev, action, payload) => {
+  if (ev.sender !== settingsWin?.webContents) return { ok: false };
   try {
     return await handleSettingsAction(action, payload);
   } catch (error) {
@@ -2337,12 +2402,9 @@ ipcMain.handle('settings:action', async (_ev, action, payload) => {
   }
 });
 
-ipcMain.handle('settings:list-models', (_ev, config) => probeLocalModels(config));
-
-ipcMain.handle('settings:test-llm', (_ev, config) => {
-  const checked = validateLlmConfig(config, state?.llmConfig || {});
-  if (!checked.ok) return { ok: false, error: checked.error, models: [] };
-  return probeLocalModels(checked.value);
+ipcMain.handle('settings:test-llm', (ev, config) => {
+  if (ev.sender !== settingsWin?.webContents) return { ok: false };
+  return testConnection(config);
 });
 
 ipcMain.on('pet:hit', (ev, zones) => {
@@ -2353,32 +2415,59 @@ ipcMain.on('pet:alpha-mask', (ev, data) => {
   cursor.setMask(BrowserWindow.fromWebContents(ev.sender), data);
 });
 
-ipcMain.on('pet:drag-start', (ev) => {
+ipcMain.on('pet:mask-rect', (ev, rect) => {
+  cursor.moveMask(BrowserWindow.fromWebContents(ev.sender), rect);
+});
+
+ipcMain.on('pet:drag-start', (ev, local) => {
   const target = BrowserWindow.fromWebContents(ev.sender);
   if (!target || (target !== win && target !== buddyWin) || target.isDestroyed() || isGhost() || dragTarget || pauses.size) return;
   cursor.stop();
-  const pt = screen.getCursorScreenPoint();
   const b = target.getBounds();
+  // Use the original press, even if the cursor has moved during the IPC round trip.
+  const pt = Number.isFinite(local?.x) && Number.isFinite(local?.y)
+    ? { x: Math.round(b.x + local.x), y: Math.round(b.y + local.y) }
+    : screen.getCursorScreenPoint();
   dragTarget = target;
-  dragOffset = { dx: pt.x - b.x, dy: pt.y - b.y };
+  const display = screen.getDisplayNearestPoint(pt);
+  dragOffset = {
+    start: pt, scale: display.scaleFactor, dx: pt.x - b.x, dy: pt.y - b.y,
+    dock: petFor(target).dock, area: display.workArea,
+  };
   startHighFpsDragLoop();
 });
 
-ipcMain.on('pet:drag-stop', ev => {
-  if (dragTarget && ev.sender === dragTarget.webContents) finishDrag();
+ipcMain.on('pet:drag-stop', (ev, action) => {
+  if (dragTarget && ev.sender === dragTarget.webContents) finishDrag(action);
 });
 
-function finishDrag() {
+function finishDrag(action) {
   if (!dragOffset) return;
-  dragOffset = null;
-  dragTarget = null;
   clearInterval(dragTimer);
   dragTimer = null;
-  saveSettings();
-  perchPauseUntil = Date.now() + 25000; // 用户主动拖走后 25s 内乖乖待在原位，不抢鼠标
-  if (!pauses.size) {
-    if (!petHidden) cursor.start();
-    checkBuddyProximity(false);
+  const target = dragTarget;
+  const live = !target.isDestroyed() && !target.webContents.isCrashed();
+  const pt = screen.getCursorScreenPoint();
+  if (live && action === 'drag') moveDrag(pt);
+  const { moved, dock: startedDocked } = dragOffset;
+  dragOffset = null;
+  dragTarget = null;
+  if (live && moved && !petFor(target).dock && (action === 'drag' || action === 'tap')) {
+    const pet = petFor(target);
+    const b = target.getBounds();
+    const center = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    const display = screen.getDisplayNearestPoint(pt);
+    const dock = state.edgeSnap ? dockAt(display, center, pt, startedDocked ? 0 : pet.size) : null;
+    if (dock) placePet(target, dock);
+    else target.webContents.send('pet:play', 'land');
+  } else if (live && !moved && action === 'tap') {
+    restorePet(target);
+  }
+  if (moved) saveSettings();
+  perchPauseUntil = Date.now() + 25000;
+  if (!pauses.size && !petHidden) {
+    cursor.start();
+    if (moved && live) checkBuddyProximity(false);
   }
 }
 
@@ -2389,12 +2478,6 @@ ipcMain.on('pet:resize-step', (ev, delta) => {
     return;
   }
   setPetSize(state.size + (delta > 0 ? 20 : -20));
-});
-
-// Phase 8: HUD 快捷扣减波片（setWaveplates 内部已做钳位 + pushHud + toast，避免双重冒泡）
-ipcMain.on('pet:adjust-waveplate', (_ev, delta) => {
-  const cur = computeWaveplates().current;
-  setWaveplates(Math.max(0, Math.min(240, cur + Number(delta || 0))));
 });
 
 ipcMain.on('pet:cycle-char', (ev, delta) => {
@@ -2416,7 +2499,7 @@ ipcMain.on('pet:context-menu', (ev) => {
   const target = senderWin && senderWin === buddyWin ? buddyWin : win;
   if (!target || target.isDestroyed()) return;
   rebuildTrayMenu();
-  const menu = Menu.buildFromTemplate(buildMenuTemplate());
+  const menu = Menu.buildFromTemplate(petMenu(target));
   menu.popup({ window: target });
 });
 
@@ -2426,6 +2509,7 @@ app.on('will-quit', () => {
     chats.get(target)?.cancel();
   }
   if (dragTarget) finishDrag();
+  connectionTest?.cancel();
   cursor.stop();
   settings.flush();
   clearInterval(dragTimer);

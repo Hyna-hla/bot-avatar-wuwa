@@ -6,6 +6,7 @@
 const BOOLEAN_SETTINGS = [
   'followCursor',
   'ambientIdle',
+  'edgeSnap',
   'showHudPill',
   'sfxMute',
   'autoGhostInGame',
@@ -14,38 +15,7 @@ const BOOLEAN_SETTINGS = [
   'buddyEnabled',
   'lockedClickThrough',
 ];
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
-
-/**
- * Accept only plain HTTP loopback URLs (no credentials, query, hash or foreign hosts).
- * Returns the normalized base URL without a trailing slash, or null.
- */
-function normalizeLoopbackBaseUrl(raw) {
-  const text = String(raw || '').trim();
-  if (!text) return null;
-  try {
-    const url = new URL(text);
-    if (url.protocol !== 'http:') return null;
-    if (!LOOPBACK_HOSTS.has(url.hostname)) return null;
-    if (url.username || url.password || url.search || url.hash) return null;
-    const pathname = url.pathname.replace(/\/+$/, '');
-    return `${url.origin}${pathname}`;
-  } catch {
-    return null;
-  }
-}
-
-function validateLlmConfig(raw, fallback = {}) {
-  const merged = { ...fallback, ...(raw && typeof raw === 'object' ? raw : {}) };
-  const baseUrl = normalizeLoopbackBaseUrl(merged.baseUrl);
-  if (!baseUrl) {
-    return { ok: false, error: '模型地址仅支持本机回环 http://127.0.0.1 或 http://localhost' };
-  }
-  const model = String(merged.model || '').trim().slice(0, 80);
-  if (!model) return { ok: false, error: '请填写模型名称' };
-  const apiKey = String(merged.apiKey || '').trim().slice(0, 200);
-  return { ok: true, value: { enabled: Boolean(merged.enabled), baseUrl, apiKey, model } };
-}
+const { validateLlmConfig } = require('./providers.cjs');
 
 /**
  * Validate an untrusted patch coming from the control-center renderer.
@@ -95,6 +65,7 @@ function sanitizeSettingsPatch(patch, characters, currentLlmConfig) {
         const checked = validateLlmConfig(value, currentLlmConfig || {});
         if (!checked.ok) return checked;
         clean.llmConfig = checked.value;
+        clean.apiKey = checked.apiKey;
         break;
       }
       case 'persona': {
@@ -127,7 +98,6 @@ function describePomodoro(endsAt, now = Date.now()) {
 
 module.exports = {
   BOOLEAN_SETTINGS,
-  normalizeLoopbackBaseUrl,
   validateLlmConfig,
   sanitizeSettingsPatch,
   describePomodoro,

@@ -6,7 +6,14 @@ function contains(rect, x, y) {
 
 function hitTest({ mask, rect, zones }, x, y) {
   if (zones.some(zone => contains(zone, x, y))) return true;
-  if (!mask || !contains(rect, x, y)) return false;
+  if (!mask || !rect) return false;
+  if (rect.sin) {
+    const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+    const dx = x - cx, dy = y - cy;
+    x = cx + rect.cos * dx + rect.sin * dy;
+    y = cy - rect.sin * dx + rect.cos * dy;
+  }
+  if (!contains(rect, x, y)) return false;
   const col = Math.floor((x - rect.left) * 64 / (rect.right - rect.left));
   const row = Math.floor((y - rect.top) * 64 / (rect.bottom - rect.top));
   return mask[row * 64 + col] === 1;
@@ -103,6 +110,13 @@ function createCursorRouter({ position, sendCursor, ignoreMouse, follow, locked,
     entry.dirty = true;
   }
 
+  function moveMask(target, rect) {
+    const entry = windows.get(target);
+    if (!entry?.mask) return;
+    entry.rect = rect;
+    entry.dirty = true;
+  }
+
   function setZones(target, zones) {
     const entry = windows.get(target);
     if (!entry || !Array.isArray(zones)) return;
@@ -110,7 +124,7 @@ function createCursorRouter({ position, sendCursor, ignoreMouse, follow, locked,
     entry.dirty = true;
   }
 
-  return { attach, reset, start, stop, invalidate, setMask, setZones, sample };
+  return { attach, reset, start, stop, invalidate, setMask, moveMask, setZones, sample };
 }
 
 module.exports = { createCursorRouter, hitTest };

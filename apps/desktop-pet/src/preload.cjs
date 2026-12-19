@@ -33,8 +33,9 @@ contextBridge.exposeInMainWorld('petAPI', {
   setHitZones: (zones) => ipcRenderer.send('pet:hit', zones),
   graphicsLost: () => ipcRenderer.send('pet:graphics-lost'),
   sendAlphaMask: publishMask,
-  startDrag: () => ipcRenderer.send('pet:drag-start'),
-  stopDrag: () => ipcRenderer.send('pet:drag-stop'),
+  startDrag: (x, y) => ipcRenderer.send('pet:drag-start', { x, y }),
+  stopDrag: action => ipcRenderer.send('pet:drag-stop', action),
+  moveMask: rect => ipcRenderer.send('pet:mask-rect', rect),
   resizeStep: (delta) => ipcRenderer.send('pet:resize-step', delta),
   showContextMenu: () => ipcRenderer.send('pet:context-menu'),
   requestState: () => ipcRenderer.invoke('pet:get-state'),
@@ -45,11 +46,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   askChat: (msg) => ipcRenderer.invoke('pet:chat-ask', msg),
   importCharaCard: (fileName, base64Bytes) => ipcRenderer.invoke('pet:import-chara-card', fileName, base64Bytes),
   onToggleChat: (callback) => ipcRenderer.on('pet:toggle-chat', () => callback()),
+  onChatReset: cb => ipcRenderer.on('pet:chat-reset', () => cb()),
   chatClosed: () => ipcRenderer.send('pet:chat-closed'),
   clearChat: () => ipcRenderer.send('pet:chat-clear'),
   openSettings: () => ipcRenderer.send('pet:open-settings'),
-  // Phase 8: 波片快捷微调
-  adjustWaveplate: (delta) => ipcRenderer.send('pet:adjust-waveplate', Number(delta)),
   // Phase 15: 双共鸣者贴贴对视
   onBuddyResonance: (cb) => ipcRenderer.on('pet:buddy-resonance', (_e, data) => cb(data)),
 });

@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createCursorRouter } = require('../src/cursor.cjs');
+const { createCursorRouter, hitTest } = require('../src/cursor.cjs');
 const { createSettingsStore, normalizeSettings } = require('../src/settings.cjs');
 const { createCharacterLoader } = require('../src/characters.js');
 const { createChat } = require('../src/chat.cjs');
@@ -15,9 +15,12 @@ const { createRecovery } = require('../src/recovery.cjs');
 const {
   sanitizeSettingsPatch,
   validateLlmConfig,
-  normalizeLoopbackBaseUrl,
   describePomodoro,
 } = require('../src/control.cjs');
+
+const { presets, sameEndpoint } = require('../src/providers.cjs');
+const { dockAt, dockLayout } = require('../src/edge.cjs');
+const openai = { provider: 'openai', enabled: true, ...presets.openai, apiKey: 'fake-openai' };
 
 test('late replies cannot reach a new persona or its chat history', async () => {
   const commands = [];
@@ -26,7 +29,7 @@ test('late replies cannot reach a new persona or its chat history', async () => 
     dispatch: cmd => commands.push(cmd),
     request: (url, options) => new Promise(resolve => calls.push({ url, options, resolve })),
   });
-  const config = { baseUrl: 'http://127.0.0.1:11434/v1/' };
+  const config = openai;
   const reply = content => ({ ok: true, json: async () => ({ choices: [{ message: { content } }] }) });
   chat.bind('first', 0);
   const first = chat.ask('one', config, 'persona');
@@ -61,7 +64,7 @@ test('chat deadline covers an unfinished response body', async () => {
       }),
     }),
   });
-  const result = await chat.ask('hi', { baseUrl: 'http://localhost:1234/v1' }, '');
+  const result = await chat.ask('hi', openai, '');
   assert.match(result.error, /超时/);
   assert.equal(commands.at(-1).agent, 'idle');
 });
@@ -133,6 +136,17 @@ function fakeWindow(x) {
     ignored: [],
   });
 }
+
+test('moving the rotated silhouette preserves transparent click-through outside the face', () => {
+  const mask = new Uint8Array(4096);
+  mask[32 * 64 + 52] = 1;
+  const theta = 17 * Math.PI / 180;
+  const rect = { left: 0, top: 0, right: 64, bottom: 64, cos: Math.cos(theta), sin: Math.sin(theta) };
+  const entry = { zones: [], rect, mask };
+  assert(!hitTest(entry, 52, 32));
+  assert(hitTest(entry, 32 + 20.5 * rect.cos - 0.5 * rect.sin, 32 + 20.5 * rect.sin + 0.5 * rect.cos));
+  assert(!hitTest(entry, 0, 0));
+});
 
 test('dual windows share sampling, hit actual canvas coordinates and handle stationary changes', () => {
   const main = fakeWindow(0);
@@ -231,27 +245,89 @@ test('partial settings migrate and pending updates survive immediate quit', t =>
   assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
 });
 
-test('loopback-only LLM config validation rejects public hosts, credentials and fragments', () => {
-  assert.equal(normalizeLoopbackBaseUrl('http://127.0.0.1:11434/v1/'), 'http://127.0.0.1:11434/v1');
-  assert.equal(normalizeLoopbackBaseUrl('http://localhost:1234/v1'), 'http://localhost:1234/v1');
-  for (const bad of [
-    'https://127.0.0.1:11434/v1',
-    'http://api.openai.com/v1',
-    'http://192.168.1.5:11434/v1',
-    'http://user:pw@127.0.0.1:11434/v1',
-    'http://127.0.0.1:11434/v1?x=1',
-    'http://127.0.0.1:11434/v1#frag',
-    '',
-  ]) {
-    assert.equal(normalizeLoopbackBaseUrl(bad), null, bad);
+test('model configuration is HTTPS-only, strips complete endpoints, and never migrates old keys', () => {
+  for (const baseUrl of ['http://localhost:11434/v1', 'https://127.0.0.1/v1', 'https://[::1]/v1',
+    'https://user:key@example.org', 'https://example.org/v1?key=x', 'https://example.org/#key',
+    'https://localhost/v1', 'http://api.openai.com/v1', 'https://example.org/v1/messages']) {
+    assert.equal(validateLlmConfig({ ...openai, baseUrl }).ok, false, baseUrl);
   }
-  const ok = validateLlmConfig({ enabled: true, baseUrl: 'http://localhost:11434/v1/', model: ' qwen2.5:7b ', apiKey: ' k ' });
-  assert.deepEqual(ok, {
-    ok: true,
-    value: { enabled: true, baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:7b', apiKey: 'k' },
-  });
-  assert.equal(validateLlmConfig({ baseUrl: 'http://example.com/v1', model: 'x' }).ok, false);
-  assert.equal(validateLlmConfig({ baseUrl: 'http://127.0.0.1:11434/v1', model: '  ' }).ok, false);
+  const ok = validateLlmConfig({ ...openai, baseUrl: 'https://gateway.example/prefix/v1/chat/completions/' });
+  assert.equal(ok.value.baseUrl, 'https://gateway.example/prefix/v1');
+  assert(!sameEndpoint(ok.value, openai));
+  assert(!sameEndpoint(openai, { ...openai, provider: 'anthropic' }));
+  assert(!('apiKey' in ok.value));
+  const old = normalizeSettings({ llmConfig: { enabled: true, baseUrl: 'http://localhost:11434/v1', apiKey: 'old' } }, []);
+  assert.equal(old.llmConfig.enabled, false);
+  assert.equal(old.llmConfig.provider, 'openai');
+  assert(!('apiKey' in normalizeSettings({ llmConfig: openai }, []).llmConfig));
+});
+
+test('disabled or missing credentials prevent requests and HTTP errors do not echo sensitive text', async () => {
+  let calls = 0;
+  const chat = createChat({ dispatch() {}, request: async () => {
+    calls++;
+    return { ok: false, status: 401, json: () => ({ error: openai.apiKey }) };
+  } });
+  for (const config of [{ ...openai, enabled: false }, { ...openai, apiKey: '' }]) {
+    assert.equal((await chat.ask('hi', config, '')).ok, false);
+  }
+  assert.equal(calls, 0);
+  const res = await chat.ask('hi', openai, '');
+  assert.match(res.error, /401/);
+  assert(!res.error.includes(openai.apiKey));
+});
+
+test('OpenAI and Anthropic use distinct auth, role, history, and response formats', async () => {
+  for (const provider of Object.keys(presets)) {
+    const config = { ...presets[provider], provider, enabled: true, apiKey: 'test' };
+    const calls = [];
+    const commands = [];
+    const chat = createChat({ dispatch: cmd => commands.push(cmd), request: async (url, options) => {
+      calls.push({ url, headers: options.headers, body: JSON.parse(options.body) });
+      return { ok: true, json: () => provider === 'openai'
+        ? { choices: [{ message: { content: '[shy]你好' } }] }
+        : { content: [{ type: 'thinking', thinking: 'ignore' }, { type: 'text', text: '[shy]' }, { type: 'text', text: '你好' }] } };
+    } });
+    for (let i = 0; i < 5; i++) assert.equal((await chat.ask('hi', config, 'persona')).reply, '[shy]你好');
+    assert.deepEqual(commands.at(-2), { emotion: 'shy', text: '你好' });
+    const { url, headers, body } = calls.at(-1);
+    if (provider === 'openai') {
+      assert.equal(url.href, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(headers.Authorization, 'Bearer test');
+      assert(!headers['x-api-key']);
+      assert.deepEqual(body.messages.shift(), { role: 'system', content: 'persona' });
+    } else {
+      assert.equal(url.href, 'https://api.anthropic.com/v1/messages');
+      assert.equal(headers['x-api-key'], 'test');
+      assert(headers['anthropic-version']);
+      assert(!headers.Authorization);
+      assert.equal(body.system, 'persona');
+      assert(body.max_tokens > 0);
+    }
+    assert.deepEqual(body.messages.map(m => m.role), ['user','assistant','user','assistant','user','assistant','user']);
+  }
+});
+
+test('all four work area edges, screen seams, small sizes and corner clamping', () => {
+  const display = { id: 3, workArea: { x: -1920, y: -120, width: 1920, height: 1040 } };
+  const middle = { x: -960, y: 400 };
+  assert.equal(dockAt(display, middle, middle, 200), null);
+  for (const [edge, pt] of Object.entries({
+    left: { x: -1919, y: 400 }, right: { x: -1, y: 400 },
+    top: { x: -960, y: -118 }, bottom: { x: -960, y: 919 },
+  })) {
+    const dock = dockAt(display, pt, pt, 200);
+    assert.deepEqual(dock, { edge, display: 3, ratio: 0.5 });
+    const { x, y, peek } = dockLayout(dock, display.workArea, 384, 200);
+    assert.equal(x, edge === 'left' ? -1920 : edge === 'right' ? -384 : -1152);
+    assert.equal(y, edge === 'top' ? -120 : edge === 'bottom' ? 536 : 208);
+    assert.equal(peek.along, 192);
+    assert.equal(peek.diameter, 80);
+    const corner = dockLayout({ ...dock, ratio: 0 }, display.workArea, 250, 130);
+    assert(corner.peek.along >= corner.peek.diameter / 2);
+    assert.equal(normalizeSettings({ dock }, []).dock.edge, edge);
+    assert.equal(normalizeSettings({ dock, edgeSnap: false }, []).dock, null);
+  }
 });
 
 test('settings patch sanitizer clamps ranges, rejects bad values and truncates personas', () => {
@@ -277,11 +353,9 @@ test('settings patch sanitizer clamps ranges, rejects bad values and truncates p
   ]) {
     assert.equal(sanitizeSettingsPatch(bad, chars).ok, false, JSON.stringify(bad));
   }
-  const withLlm = sanitizeSettingsPatch({
-    llmConfig: { enabled: true, baseUrl: 'http://127.0.0.1:1234/v1', model: 'm' },
-  }, chars, { baseUrl: 'http://127.0.0.1:11434/v1', model: 'old', apiKey: '', enabled: false });
+  const withLlm = sanitizeSettingsPatch({ llmConfig: openai }, chars);
   assert.equal(withLlm.ok, true);
-  assert.equal(withLlm.clean.llmConfig.baseUrl, 'http://127.0.0.1:1234/v1');
+  assert.equal(withLlm.clean.llmConfig.baseUrl, openai.baseUrl);
   assert.equal(sanitizeSettingsPatch({ llmConfig: { baseUrl: 'http://evil.example/v1', model: 'm' } }, chars).ok, false);
   const persona = sanitizeSettingsPatch({ persona: { characterId: 'lily', systemPrompt: 'x'.repeat(5000) } }, chars);
   assert.equal(persona.ok, true);
@@ -307,7 +381,7 @@ test('chat reset clears history and cancels any in-flight reply', async () => {
     request: (url, options) => new Promise(resolve => calls.push({ url, options, resolve })),
   });
   const reply = content => ({ ok: true, json: async () => ({ choices: [{ message: { content } }] }) });
-  const config = { baseUrl: 'http://127.0.0.1:11434/v1' };
+  const config = openai;
   chat.bind('aemeath', 0);
   const first = chat.ask('one', config, 'persona');
   calls[0].resolve(reply('[happy]hi'));

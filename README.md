@@ -12,8 +12,9 @@ Turn a single front-facing chibi portrait (or 6 transparent layers) into an expr
 
 - 🖥️ **Windows Borderless Desktop Pet (`apps/desktop-pet`)**
   - True frameless transparent always-on-top window (strips Windows 11 DWM 1px border frame automatically);
-  - **Global cross-app cursor gaze tracking** (0 wakeups & 0% CPU/GPU when your mouse is still) + **pixel-accurate Alpha click-through** (transparent margins pass clicks straight through to VS Code / browsers / games);
-  - **240Hz ultra-smooth native dragging**, `Alt + Wheel` continuous resizing, `Ctrl + Shift + M` Ghost Click-Through Lock, and `Ctrl + Shift + K` instant Resonator cycling.
+  - **Global cross-app cursor gaze tracking** + **pixel-accurate Alpha click-through** (transparent margins pass clicks straight through to VS Code / browsers / games);
+  - Native dragging, `Alt + Wheel` continuous resizing, `Ctrl + Shift + M` Ghost Click-Through Lock, and `Ctrl + Shift + K` instant Resonator cycling.
+  - **[Windows v1.4 guide](apps/desktop-pet/README.md)** · Drag to any screen edge to peek, click to return, stroke the head or middle-click to feed. Right-click to configure optional OpenAI or Anthropic chat. The API key stays in memory for the current session. All gestures work offline.
 - 📱 **Android Mobile & System Floating Overlay Pet (`apps/mobile-pet`)**
   - **1.8 MB ultra-lean native APK** compatible with **Android 8.0 through Android 16** (strict 4-byte uncompressed `resources.arsc` / `classes.dex` alignment + APK Signature Scheme V1/V2/V3);
   - **`SYSTEM_ALERT_WINDOW` Cross-App Floating Pet**: floats right over your Android Home Screen, chat apps, or browser — drag freely, tap to react, **double-tap on the home screen to switch Resonators**;

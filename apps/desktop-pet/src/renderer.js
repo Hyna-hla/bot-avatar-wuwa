@@ -5,8 +5,7 @@
   const stage = document.getElementById('stage');
   const bubble = document.getElementById('bubble');
   const hud = document.getElementById('hud');
-  const quickDock = document.getElementById('quickDock');
-  const dockMenu = document.getElementById('dockMenu');
+  const chatHistory = document.getElementById('chatHistory');
   const chatCapsule = document.getElementById('chat-capsule');
   const chatInput = document.getElementById('chatInput');
   const chatPanel = document.getElementById('chatPanel');
@@ -14,10 +13,9 @@
   const chatTitle = document.getElementById('chatTitle');
   const chatChips = document.getElementById('chatChips');
   const hudText = document.getElementById('hudText');
-  const wpQuick = document.getElementById('wpQuick');
+  let historyOpen = false;
   let chatOpen = false;
   let chatBusy = false;
-  let hasWaveplates = false;
 
   pet.unbindTracking?.();
 
@@ -43,20 +41,19 @@
   ];
   let reactionIdx = 0;
   let toastTimer = 0;
-  let dockHideTimer = 0;
-  let dockVisible = false;
 
   // Q 版漫符粒子：摸头💖 / 单击随机 / 摇晃💫 / 瞌睡💤 / 应援❗（纯 CSS 动画，上限 6 颗）
   const emoteLayer = document.getElementById('emote-layer');
-  const EMOTE_GLYPHS = { happy: '💖', love: '💕', dizzy: '💫', sleepy: '💤', alert: '❗', question: '❓', sweat: '💧', angry: '💢', butterfly: '🦋' };
+  const EMOTE_GLYPHS = { snack: '🍓', happy: '💖', love: '💕', dizzy: '💫', sleepy: '💤', alert: '❗', question: '❓', sweat: '💧', angry: '💢', butterfly: '🦋' };
   function spawnEmote(kind, x, y) {
+    if (currentState.peek || historyOpen) return;
     const glyph = EMOTE_GLYPHS[kind] || EMOTE_GLYPHS.happy;
     if (emoteLayer.childElementCount >= 6) emoteLayer.firstElementChild.remove();
     const box = pet.getBoundingClientRect();
     const px = typeof x === 'number' ? x : box.left + box.width * 0.5;
     const py = typeof y === 'number' ? y : box.top + box.height * 0.18;
     const el = document.createElement('span');
-    el.className = 'emote';
+    el.className = kind === 'snack' ? 'emote snack' : 'emote';
     el.textContent = glyph;
     el.style.left = `${px}px`;
     el.style.top = `${py}px`;
@@ -66,7 +63,7 @@
   }
 
   function showToast(text, duration) {
-    if (!text) return;
+    if (!text || currentState.peek) return;
     bubble.textContent = text;
     bubble.classList.add('visible');
     clearTimeout(toastTimer);
@@ -122,15 +119,15 @@
     playMochiBloop(pokeCombo);
 
     if (pokeCombo >= 10 && pokeCombo % 5 === 0) {
-      pet.play?.('angry');
-      pet.poke?.(0.22);
+      motion.play('angry');
+      motion.nudge(0.22);
       if (typeof spawnEmote === 'function') spawnEmote('angry');
       showToast('呜…脸颊要被你戳扁啦！', 2200);
       return true; // 已接管高连击彩蛋反应
     }
     if (pokeCombo === 5) {
-      pet.play?.('shy');
-      pet.poke?.(0.16);
+      motion.play('shy');
+      motion.nudge(0.16);
       if (typeof spawnEmote === 'function') spawnEmote('happy');
       showToast('怎、怎么一直戳我呀…', 2200);
       return true;
@@ -143,42 +140,11 @@
     return { left: left - pad, top: top - pad, right: right + pad, bottom: bottom + pad };
   }
 
-  let zones = [];
   function updateZones() {
-    zones = [];
-    if (chatOpen) {
-      zones.push(bounds(chatCapsule, 5));
-      zones.push(bounds(chatPanel, 5));
-    }
-    if (dockVisible) {
-      zones.push(bounds(quickDock, 5));
-      if (wpQuick.offsetWidth) zones.push(bounds(wpQuick, 4));
-    }
+    const zones = [];
+    if (chatOpen) zones.push(bounds(chatCapsule));
+    if (historyOpen) zones.push(bounds(chatPanel));
     window.petAPI.setHitZones(zones);
-  }
-
-  function isPointInDock(x, y) {
-    return zones.some(r => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
-  }
-
-  function setDockVisible(show) {
-    if (show) {
-      clearTimeout(dockHideTimer);
-      dockHideTimer = 0;
-      if (dockVisible) return;
-      dockVisible = true;
-      quickDock.classList.add('visible');
-      hud.classList.toggle('dock-hover', hasWaveplates);
-      updateZones();
-    } else if (dockVisible && !dockHideTimer) {
-      dockHideTimer = setTimeout(() => {
-        dockHideTimer = 0;
-        dockVisible = false;
-        quickDock.classList.remove('visible');
-        hud.classList.remove('dock-hover');
-        updateZones();
-      }, 380);
-    }
   }
 
   const chooseCharacter = createCharacterLoader({
@@ -200,12 +166,24 @@
   let revision = 0;
   let fallbackImage = null;
   function maskBounds() {
-    if (!fallbackImage) return bounds(pet.canvas);
+    if (!fallbackImage) {
+      const box = bounds(pet.canvas);
+      const transform = getComputedStyle(pet.canvas).transform;
+      if (transform === 'none') return box;
+      const { a, b } = new DOMMatrixReadOnly(transform);
+      // Undo the rotated square's extra bounding-box width before testing alpha.
+      const side = (box.right - box.left) / (Math.abs(a) + Math.abs(b));
+      const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+      return { left: cx - side / 2, right: cx + side / 2, top: cy - side / 2, bottom: cy + side / 2, cos: a, sin: b };
+    }
     const { left, top, width, height } = pet.getBoundingClientRect();
     const pad = (1 - fallbackImage.zoom) / 2;
     return { left: left + pad * width, top: top + pad * height,
       right: left + (1 - pad) * width, bottom: top + (1 - pad) * height };
   }
+  const motion = createPetMotion(pet, () => {
+    if (silhouette) window.petAPI.moveMask(maskBounds());
+  });
   function publishMask() {
     window.petAPI.sendAlphaMask(silhouette && { mask: silhouette, rect: maskBounds(), revision });
   }
@@ -279,28 +257,17 @@
     publishMask();
   }
 
-  // Quick Dock button actions
-  quickDock.addEventListener('pointerdown', (e) => e.stopPropagation());
-  for (const btn of quickDock.querySelectorAll('[data-act]')) {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const act = btn.getAttribute('data-act');
-      pet.play?.(act);
-    });
+  // Keep the face clear until the user explicitly opens history.
+  function setHistory(open) {
+    historyOpen = chatOpen && open;
+    if (historyOpen) emoteLayer.replaceChildren();
+    stage.classList.toggle('history', historyOpen);
+    chatPanel.classList.toggle('open', historyOpen);
+    chatHistory.setAttribute('aria-expanded', String(historyOpen));
+    motion.showHistory(historyOpen);
+    updateZones();
+    if (historyOpen) scrollChatToEnd();
   }
-  for (const btn of quickDock.querySelectorAll('[data-nav]')) {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      window.petAPI.cycleCharacter(Number(btn.getAttribute('data-nav')));
-    });
-  }
-  dockMenu.addEventListener('click', (e) => {
-    e.stopPropagation();
-    window.petAPI.showContextMenu();
-  });
-
-  // Phase 7 + 20: AI 共鸣对话胶囊与滚动记录面板（Enter 发送，Esc 关闭）
-  const dockChat = document.getElementById('dockChat');
 
   function scrollChatToEnd() {
     chatLog.scrollTop = chatLog.scrollHeight;
@@ -310,7 +277,7 @@
     chatLog.textContent = '';
     const empty = document.createElement('div');
     empty.className = 'chat-empty';
-    empty.textContent = `和 ${currentState.characterName || '共鸣者'} 说点什么吧～ 对话只在本机模型与这台电脑之间流动`;
+    empty.textContent = currentState.chatReady ? '想和我聊点什么？' : '请在设置中连接 OpenAI 或 Anthropic';
     chatLog.appendChild(empty);
     if (notifyMain) window.petAPI.clearChat?.();
   }
@@ -333,27 +300,29 @@
   function toggleChatCapsule(force) {
     chatOpen = typeof force === 'boolean' ? force : !chatOpen;
     chatCapsule.classList.toggle('open', chatOpen);
-    chatPanel.classList.toggle('open', chatOpen);
+    setHistory(false);
     stage.classList.toggle('chat-open', chatOpen);
     if (chatOpen) {
       if (!chatLog.childElementCount) clearChatMessages(false);
-      chatTitle.textContent = currentState.characterName || '共鸣者';
-      setDockVisible(false);
-      updateZones();
+      chatTitle.textContent = currentState.characterName.split(' (')[0];
+      if (!currentState.chatReady) showToast('点左侧时钟，再选「设置」连接模型。', 3600);
       requestAnimationFrame(() => {
         chatInput.focus();
         scrollChatToEnd();
       });
     } else {
       chatInput.blur();
+      bubble.classList.remove('visible');
       updateZones();
       window.petAPI.chatClosed?.();
     }
   }
-  dockChat.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleChatCapsule(true);
+  chatHistory.addEventListener('click', () => {
+    setHistory(!historyOpen);
+    chatInput.focus();
   });
+  document.getElementById('chatClose').addEventListener('click', () => toggleChatCapsule(false));
+  window.petAPI.onChatReset(() => clearChatMessages(false));
   document.getElementById('chatSettings').addEventListener('click', (e) => {
     e.stopPropagation();
     window.petAPI.openSettings?.();
@@ -369,21 +338,21 @@
     e.stopPropagation();
     submitChat(chip.getAttribute('data-say') || '');
   });
-  for (const panel of [quickDock, chatCapsule, chatPanel]) {
-    panel.addEventListener('transitionend', e => {
-      if (e.target === panel && e.propertyName === 'transform') updateZones();
-    });
+  for (const panel of [chatCapsule, chatPanel]) {
+    panel.addEventListener('pointerdown', e => e.stopPropagation());
+    panel.addEventListener('contextmenu', e => e.stopPropagation());
   }
-  chatCapsule.addEventListener('pointerdown', (e) => e.stopPropagation());
-  chatPanel.addEventListener('pointerdown', (e) => e.stopPropagation());
-  chatInput.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Escape') toggleChatCapsule(false);
+  window.addEventListener('keydown', e => {
+    if (chatOpen && !e.isComposing && e.key === 'Escape') toggleChatCapsule(false);
   });
 
   async function submitChat(raw) {
     const msg = String(raw || '').trim();
     if (!msg || chatBusy) return;
+    if (!currentState.chatReady) {
+      window.petAPI.openSettings();
+      return;
+    }
     chatBusy = true;
     chatInput.value = '';
     chatInput.placeholder = '共鸣信号传输中…';
@@ -400,16 +369,16 @@
       } else if (res && res.cancelled) {
         // 角色或人设已切换，面板已被清空，不再追加旧回复
       } else {
-        appendMessage('sys', (res && res.error) || '共鸣链路中断，请检查本地模型服务');
+        appendMessage('sys', (res && res.error) || '请检查外接模型设置和网络连接');
         if (res?.error) showToast(res.error, 3600);
       }
     } catch {
       pendingEl.remove();
-      appendMessage('sys', '共鸣链路中断，请检查本地模型服务');
-      showToast('共鸣链路中断，请检查本地模型服务', 2600);
+      appendMessage('sys', '请检查外接模型设置和网络连接');
+      showToast('请检查外接模型设置和网络连接', 2600);
     } finally {
       chatBusy = false;
-      chatInput.placeholder = '和团子聊聊… (Enter发送)';
+      chatInput.placeholder = '和我聊聊…';
       scrollChatToEnd();
     }
   }
@@ -425,9 +394,10 @@
   let lastPatDir = 0;
   let patFlips = 0;
   let lastPatTime = 0;
+  let nextPatAt = 0;
 
   function checkHeadPat(x, y, hit) {
-    if (!hit || isPointInDock(x, y)) return;
+    if (!hit || currentState.peek || performance.now() < nextPatAt) return;
     const box = pet.getBoundingClientRect();
     const relY = (y - box.top) / Math.max(1, box.height);
     if (relY < 0.02 || relY > 0.42) return;
@@ -440,16 +410,16 @@
     lastPatTime = now;
     if (lastPatX != null) {
       const dx = x - lastPatX;
-      if (Math.abs(dx) > 14) {
+      if (Math.abs(dx) > Math.min(16, box.width * 0.08)) {
         const dir = Math.sign(dx);
         if (lastPatDir && dir !== lastPatDir) {
           patFlips++;
-          if (patFlips >= 3) {
+          if (patFlips >= 2) {
             patFlips = 0;
-            pet.play?.('happy');
-            pet.poke?.(0.12);
+            motion.play('happy');
+            motion.nudge(0.12);
             spawnEmote('happy', x, y);
-            showToast('摸头成功~ (^ ^)', 2000);
+            nextPatAt = now + 1300;
           }
         }
         lastPatDir = dir;
@@ -501,85 +471,114 @@
     }
   });
 
-  // Drag vs click + Double-click wink + Drag-Shake-to-Dizzy detection!
   let pointerDownPos = null;
-  let didDrag = false;
-  let lastDragScreenX = null;
-  let lastDragDir = 0;
-  let dragShakeFlips = 0;
-  let lastTapTime = 0;
-  let singleTapTimer = 0;
+  let holdTimer;
+  let lastTapTime = -Infinity;
+  let singleTapTimer;
+  let snackReady = 0;
 
-  window.addEventListener('pointerdown', (e) => {
-    if (isPointInDock(e.clientX, e.clientY)) return;
+  function cuddle() {
+    motion.cuddle();
+    spawnEmote('love');
+    playMochiBloop(2);
+  }
+
+  function snack() {
+    if (performance.now() < snackReady) return;
+    snackReady = performance.now() + 980;
+    const box = pet.getBoundingClientRect();
+    motion.snack();
+    spawnEmote('snack', box.left + box.width / 2, box.top + box.height * 0.8);
+    playMochiBloop(4);
+  }
+
+  function stopPress() {
+    clearTimeout(holdTimer);
+    pointerDownPos = null;
+    stage.classList.remove('dragging');
+    pet.classList.remove('dragging');
+  }
+
+  window.addEventListener('pointerdown', e => {
+    if (currentState.lockedClickThrough || currentState.suspended || pointerDownPos) return;
+    if (e.button === 1) {
+      e.preventDefault();
+      snack();
+      return;
+    }
     if (e.button !== 0) return;
-    if (currentState.lockedClickThrough) return;
     e.target.setPointerCapture(e.pointerId);
-    pointerDownPos = { x: e.screenX, y: e.screenY };
-    didDrag = false;
-    lastDragScreenX = e.screenX;
-    lastDragDir = 0;
-    dragShakeFlips = 0;
-    pet.classList.add('dragging');
-    window.petAPI.startDrag();
+    const box = pet.getBoundingClientRect();
+    const press = pointerDownPos = {
+      x: e.screenX, y: e.screenY, lastX: e.screenX, dir: 0, flips: 0, id: e.pointerId,
+      u: (e.clientX - box.left) / box.width, v: (e.clientY - box.top) / box.height,
+      docked: Boolean(currentState.peek),
+    };
+    window.petAPI.startDrag(e.clientX, e.clientY);
+    if (press.docked) return;
+    motion.nudge(0.055);
+    holdTimer = setTimeout(() => {
+      press.held = true;
+      clearTimeout(singleTapTimer);
+      cuddle();
+    }, 520);
   });
 
-  window.addEventListener('pointermove', (e) => {
-    if (!pointerDownPos) return;
-    if (Math.hypot(e.screenX - pointerDownPos.x, e.screenY - pointerDownPos.y) > 5) {
-      didDrag = true;
+  window.addEventListener('pointermove', e => {
+    const press = pointerDownPos;
+    if (!press || e.pointerId !== press.id) return;
+    if (!press.drag && Math.hypot(e.screenX - press.x, e.screenY - press.y) > 5) {
+      press.drag = true;
+      clearTimeout(holdTimer);
+      clearTimeout(singleTapTimer);
+      stage.classList.add('dragging');
+      pet.classList.add('dragging');
     }
-    if (lastDragScreenX != null) {
-      const dx = e.screenX - lastDragScreenX;
-      if (Math.abs(dx) > 36) {
-        const dir = Math.sign(dx);
-        if (lastDragDir && dir !== lastDragDir) dragShakeFlips++;
-        lastDragDir = dir;
-        lastDragScreenX = e.screenX;
-      }
+    const dx = e.screenX - press.lastX;
+    if (Math.abs(dx) > 36) {
+      const dir = Math.sign(dx);
+      if (press.dir && dir !== press.dir) press.flips++;
+      press.dir = dir;
+      press.lastX = e.screenX;
     }
   });
 
   const endPointer = event => {
-    if (!pointerDownPos) return;
-    const wasTap = !didDrag;
-    const shookHard = didDrag && dragShakeFlips >= 4;
-    pointerDownPos = null;
-    didDrag = false;
-    dragShakeFlips = 0;
-    pet.classList.remove('dragging');
-    window.petAPI.stopDrag();
-    if (event.type !== 'pointerup') return;
-
-    if (shookHard) {
-      pet.play?.('dizzy');
-      spawnEmote('dizzy');
-      showToast('呜哇…别晃啦，要转晕过去啦 (>_<)', 2600);
+    const press = pointerDownPos;
+    if (!press || event.pointerId !== press.id) return;
+    const released = event.type === 'pointerup';
+    const moved = press.drag || (released && Math.hypot(event.screenX - press.x, event.screenY - press.y) > 5);
+    stopPress();
+    window.petAPI.stopDrag(!released ? 'cancel' : moved ? 'drag' : 'tap');
+    if (!released || moved || press.held || press.docked) {
+      if (released && press.flips >= 4) {
+        motion.play('dizzy');
+        spawnEmote('dizzy');
+      }
       return;
     }
-
-    if (wasTap) {
-      const now = performance.now();
-      if (now - lastTapTime < 260) {
-        clearTimeout(singleTapTimer);
-        lastTapTime = 0;
-        pet.play?.('wink');
-        spawnEmote('love');
-        showToast('啾咪~ 😉', 1900);
-      } else {
-        lastTapTime = now;
-        singleTapTimer = setTimeout(() => {
-          if (handleMochiClickCombo()) return;
-          const r = REACTIONS[reactionIdx % REACTIONS.length];
-          reactionIdx++;
-          pet.play?.(r.clip);
-          pet.poke?.(0.1);
-          spawnEmote(['happy', 'love', 'question'][Math.floor(Math.random() * 3)]);
-          const line = r.lines[Math.floor(Math.random() * r.lines.length)];
-          showToast(line, 2200);
-        }, 220);
-      }
+    const now = performance.now();
+    if (now - lastTapTime < 250) {
+      clearTimeout(singleTapTimer);
+      lastTapTime = -Infinity;
+      motion.play('wink');
+      spawnEmote('love');
+      playMochiBloop(3);
+      return;
     }
+    lastTapTime = now;
+    singleTapTimer = setTimeout(() => {
+      if (handleMochiClickCombo()) return;
+      if (press.v < 0.37) {
+        motion.play('nod');
+      } else if (press.v > 0.50 && Math.abs(press.u - 0.5) > 0.115) {
+        motion.cheek(Math.sign(press.u - 0.5));
+      } else {
+        const reaction = REACTIONS[reactionIdx++ % REACTIONS.length];
+        motion.play(reaction.clip);
+        showToast(reaction.lines[Math.floor(Math.random() * reaction.lines.length)], 2000);
+      }
+    }, 250);
   };
 
   window.addEventListener('pointerup', endPointer);
@@ -604,58 +603,49 @@
   window.petAPI.onCursor(({ x, y, inside, hit }) => {
     if (pointerDownPos) return;
     if (currentState.followCursor) pet.lookAt?.(x, y);
-    const active = inside && !currentState.lockedClickThrough && !chatOpen;
-    setDockVisible(active && hit);
-    if (active) checkHeadPat(x, y, hit);
+    if (currentState.lockedClickThrough || currentState.suspended || chatOpen) return;
+    if (currentState.peek) motion.approach(x, y);
+    else if (inside) checkHeadPat(x, y, hit);
   });
 
   window.petAPI.onState(st => {
     const previous = currentState;
     currentState = st;
     pet.setSuspended(st.suspended);
-    if (st.suspended) {
+    const switched = previous.character !== st.character || previous.packVersion !== st.packVersion;
+    if (st.suspended || st.lockedClickThrough) stopPress();
+    if (switched || st.suspended || st.lockedClickThrough || (st.peek && !previous.peek)) {
+      clearTimeout(singleTapTimer);
+      clearTimeout(holdTimer);
+      lastTapTime = -Infinity;
       voice.stop();
-      pointerDownPos = null;
-      pet.classList.remove('dragging');
+      bubble.classList.remove('visible');
+      emoteLayer.replaceChildren();
     }
-    if (previous.character !== st.character || previous.packVersion !== st.packVersion) voice.stop();
-    if (previous.character !== st.character) clearChatMessages(false);
-    if (st.characterName) chatTitle.textContent = st.characterName;
-    pet.maxFps = st.maxFps ?? 60;
+    if (switched || st.chatRevision !== previous.chatRevision) clearChatMessages(false);
+    if (st.characterName) chatTitle.textContent = st.characterName.split(' (')[0];
+    document.getElementById('chatProvider').textContent = st.chatReady ? st.provider : '未连接';
+    chatInput.placeholder = st.chatReady ? '和我聊聊…' : '发送前请先连接模型';
+    if (pet.maxFps !== (st.maxFps ?? 60)) pet.maxFps = st.maxFps ?? 60;
     if (st.size !== previous.size) pet.style.width = st.size + 'px';
+    if (st.peek && chatOpen) toggleChatCapsule(false);
     stage.classList.toggle('ghost', st.lockedClickThrough);
-    if (st.lockedClickThrough) {
-      setDockVisible(false);
-      pointerDownPos = null;
-      pet.classList.remove('dragging');
-    }
+    stage.classList.toggle('peeking', Boolean(st.peek));
+    motion.configure(st);
     if (!st.followCursor && previous.followCursor) pet.rest?.();
     chooseCharacter(st.character, st.packVersion);
   });
 
   window.petAPI.onHud(({ wpText, pomoText }) => {
-    hasWaveplates = Boolean(wpText);
     const parts = [wpText, pomoText].filter(Boolean);
     hudText.textContent = parts.join('  ·  ');
     hud.classList.toggle('visible', parts.length > 0);
-    if (dockVisible) {
-      hud.classList.toggle('dock-hover', Boolean(wpText));
-      updateZones();
-    }
-  });
-
-  // Phase 8: HUD 快捷扣减波片（-40 声骸 / -60 无音区&周本）
-  wpQuick.addEventListener('pointerdown', (e) => e.stopPropagation());
-  document.getElementById('wpMinus40').addEventListener('click', (e) => {
-    e.stopPropagation();
-    window.petAPI.adjustWaveplate(-40);
-  });
-  document.getElementById('wpMinus60').addEventListener('click', (e) => {
-    e.stopPropagation();
-    window.petAPI.adjustWaveplate(-60);
   });
 
   window.petAPI.onPlayAction((clip) => {
+    if (clip === 'cuddle') return cuddle();
+    if (clip === 'snack') return snack();
+    if (clip === 'land') return motion.nudge(0.10);
     if (typeof clip === 'string' && clip.startsWith('expr:')) {
       pet.setAttribute('expression', clip.slice(5));
       return;
@@ -663,10 +653,10 @@
     if (clip === 'doze') {
       spawnEmote('sleepy');
     } else if (clip === 'cheer' || clip === 'surprised') {
-      pet.poke?.(0.16);
+      motion.nudge(0.16);
       spawnEmote('alert');
     }
-    pet.play?.(clip);
+    motion.play(clip);
   });
 
   window.petAPI.onToast((msg) => {
@@ -677,20 +667,20 @@
   window.petAPI.onBuddyResonance?.((info) => {
     if (!info || !pet) return;
     pet.setGaze?.(info.yaw || 0, info.pitch || 0);
-    if (info.clip) pet.play?.(info.clip);
-    pet.poke?.(0.14);
+    if (info.clip) motion.play(info.clip);
+    motion.nudge(0.14);
     if (info.emote && typeof spawnEmote === 'function') spawnEmote(info.emote);
     setTimeout(() => pet.rest?.(), 2600);
   });
 
-  // 本地 AI 桥接总线命令：agent 状态 / 果冻戳 / 语音振幅包络
+  // 桌宠动作桥接命令：agent 状态 / 果冻戳 / 语音振幅包络
   window.petAPI.onBridgeCmd((cmd) => {
     if (!cmd || typeof cmd !== 'object') return;
     if (cmd.type === 'agent') {
       pet.setAgentState?.(cmd.state);
-      if (cmd.state === 'thinking') spawnEmote('question');
+      if (cmd.state === 'thinking' && !chatOpen) spawnEmote('question');
     } else if (cmd.type === 'poke') {
-      pet.poke?.(cmd.strength);
+      motion.nudge(cmd.strength);
     } else if (cmd.type === 'voice') {
       pet.setVoiceAmplitude?.(cmd.amp);
     } else if (cmd.type === 'groove') {

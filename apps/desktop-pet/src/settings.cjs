@@ -1,6 +1,8 @@
 'use strict';
 
 const fs = require('node:fs');
+const { presets, validateLlmConfig } = require('./providers.cjs');
+const { normalizeDock } = require('./edge.cjs');
 
 function normalizeSettings(raw, characters) {
   const defaults = {
@@ -19,19 +21,16 @@ function normalizeSettings(raw, characters) {
     bridgeEnabled: true,
     bridgePort: 18765,
     autoGhostInGame: true,
-    // 纯本地 AI 共鸣对话（第三批红线：默认端点即本机回环 Ollama，零云端依赖）
-    llmConfig: {
-      enabled: false,
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      apiKey: '',
-      model: 'qwen2.5:7b',
-    },
+    llmConfig: { enabled: false, provider: 'openai', baseUrl: presets.openai.baseUrl, model: presets.openai.model },
+    edgeSnap: true,
+    dock: null,
     customPersonas: {}, // { [characterId]: { name, systemPrompt, greeting } }
     grooveBpm: 0, // 🎵 听歌节拍律动（0 = 关闭，零待机 RAF 红线）
     sfxMute: false, // 戳戳啵唧音效静音开关
     ttsMode: 'off', // 🔊 离线语音：off | system | sovits（100% 本地，零云端）
     buddy: {
       enabled: false,
+      dock: null,
       character: 'rover-female',
       size: 200,
       x: null,
@@ -41,10 +40,12 @@ function normalizeSettings(raw, characters) {
     pomodoroEndsAt: 0, // ⏱️ 专注番茄钟截止时间（epoch ms，跨重启恢复）
   };
   const result = { ...defaults, ...raw };
-  for (const key of ['buddy', 'llmConfig']) {
-    result[key] = { ...defaults[key], ...raw?.[key] };
-  }
+  result.buddy = { ...defaults.buddy, ...raw?.buddy };
+  // Old loopback preferences never opt the user into an external service.
+  const checked = validateLlmConfig(raw?.llmConfig);
+  result.llmConfig = checked.ok ? checked.value : defaults.llmConfig;
   for (const [pet, fallback, max] of [[result, defaults, 480], [result.buddy, defaults.buddy, 360]]) {
+    pet.dock = result.edgeSnap === false ? null : normalizeDock(pet.dock);
     if (!characters.some(c => c.id === pet.character)) pet.character = fallback.character;
     if (!Number.isFinite(pet.size) || pet.size < 120 || pet.size > max) pet.size = fallback.size;
     for (const axis of ['x', 'y']) {

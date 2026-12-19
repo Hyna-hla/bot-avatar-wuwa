@@ -6,11 +6,12 @@
   const dirty = new Set();
   let snap = null;
   let personaCharId = null;
-  let modelCache = [];
+  let provider;
+  let formRevision = 0;
   let toastTimer = 0;
 
   const TAB_META = {
-    assistant: ['AI 共鸣对话', '连接本机 Ollama / LM Studio，纯本地回环，不上传任何对话。'],
+    assistant: ['AI 共鸣对话', '发送消息时，所选服务会收到角色人设和最近三轮对话。'],
     appearance: ['外观与互动', '切换共鸣者、尺寸、帧率与桌面互动行为。'],
     audio: ['语音与音效', '100% 本机语音合成与音效设置，关闭时不占用资源。'],
     system: ['系统与快捷键', '全局快捷键、开机自启、本地桥接服务与便携模式。'],
@@ -35,10 +36,6 @@
   function setStatus(el, text, kind = '') {
     el.textContent = text || '';
     el.className = 'status' + (kind ? ' ' + kind : '');
-  }
-
-  function sameLlm(a, b) {
-    return Boolean(a && b) && a.baseUrl === b.baseUrl && a.model === b.model && a.apiKey === b.apiKey && Boolean(a.enabled) === Boolean(b.enabled);
   }
 
   function setFieldIfClean(el, key, value) {
@@ -97,21 +94,20 @@
   }
 
   function renderAssistant() {
-    const cur = snap.current;
-    const llm = cur.llmConfig || {};
-    $('llmEnabled').checked = Boolean(llm.enabled);
-    setFieldIfClean($('llmBase'), 'llm', llm.baseUrl || '');
-    setFieldIfClean($('llmModel'), 'llm', llm.model || '');
-    setFieldIfClean($('llmKey'), 'llm', llm.apiKey || '');
-
-    const base = String($('llmBase').value || '');
-    for (const btn of document.querySelectorAll('.preset-btn[data-preset]')) {
-      const preset = btn.dataset.preset;
-      let active = false;
-      if (preset === 'ollama') active = base.includes(':11434');
-      else if (preset === 'lmstudio') active = base.includes(':1234');
-      else active = Boolean(base) && !base.includes(':11434') && !base.includes(':1234');
+    const llm = snap.current.llmConfig;
+    if (!dirty.has('llm')) {
+      provider = llm.provider;
+      $('llmEnabled').checked = llm.enabled;
+      $('llmBase').value = llm.baseUrl;
+      $('llmModel').value = llm.model;
+      $('llmKey').value = '';
+    }
+    const reusable = llm.hasKey && llm.provider === provider && llm.baseUrl === $('llmBase').value.trim();
+    $('llmKey').placeholder = reusable ? '本次运行已配置，留空沿用' : '输入 ' + snap.current.presets[provider].label + ' 密钥';
+    for (const btn of document.querySelectorAll('[data-preset]')) {
+      const active = btn.dataset.preset === provider;
       btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     }
 
     renderPersonaOptions();
@@ -187,6 +183,7 @@
       btn.classList.toggle('active', Number(btn.dataset.fps) === cur.maxFps);
     }
     $('followCursor').checked = Boolean(cur.followCursor);
+    $('edgeSnap').checked = cur.edgeSnap;
     $('ambientIdle').checked = Boolean(cur.ambientIdle);
     $('showHudPill').checked = Boolean(cur.showHudPill);
     $('lockedClickThrough').checked = Boolean(cur.lockedClickThrough);
@@ -300,124 +297,70 @@
     if (event.key === 'Escape') api.close();
   });
 
-  for (const [id, key] of [['llmBase', 'llm'], ['llmModel', 'llm'], ['llmKey', 'llm']]) {
+  function editModelForm() {
+    formRevision++;
+    dirty.add('llm');
+    setStatus($('llmStatus'), '');
+    renderAssistant();
+  }
+
+  for (const id of ['llmBase', 'llmModel', 'llmKey', 'llmEnabled']) {
     $(id).addEventListener('input', () => {
-      dirty.add(key);
-      if (id === 'llmBase') renderAssistant();
+      if (id === 'llmBase') $('llmKey').value = '';
+      if (id === 'llmKey' && $('llmKey').value.trim()) $('llmEnabled').checked = true;
+      editModelForm();
     });
   }
   $('bridgePort').addEventListener('input', () => dirty.add('bridgePort'));
   $('personaText').addEventListener('input', () => dirty.add('persona'));
 
-  // ---- AI tab
-  $('llmEnabled').addEventListener('change', () => {
-    update({ llmConfig: { enabled: $('llmEnabled').checked } }, { toast: $('llmEnabled').checked ? '已启用本地共鸣对话' : '已关闭本地共鸣对话' });
-  });
-
-  document.querySelectorAll('.preset-btn[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const preset = btn.dataset.preset;
-      if (preset === 'custom') {
-        $('llmBase').focus();
-        $('llmBase').select();
-        return;
-      }
-      const values = preset === 'ollama'
-        ? { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' }
-        : { baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model' };
-      $('llmBase').value = values.baseUrl;
-      $('llmModel').value = values.model;
-      dirty.delete('llm');
-      const ok = await update(
-        { llmConfig: { enabled: $('llmEnabled').checked, baseUrl: values.baseUrl, model: values.model, apiKey: $('llmKey').value } },
-        { toast: preset === 'ollama' ? '已切换到 Ollama 预设' : '已切换到 LM Studio 预设' },
-      );
-      setStatus($('llmStatus'), ok ? '预设已保存，可点击「测试连接」检查本机服务。' : '预设保存失败', ok ? 'ok' : 'err');
+  for (const btn of document.querySelectorAll('[data-preset]')) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.preset;
+      if (next === provider) return;
+      provider = next;
+      const saved = snap.current.llmConfig;
+      const preset = saved.provider === next ? saved : snap.current.presets[next];
+      $('llmBase').value = preset.baseUrl;
+      $('llmModel').value = preset.model;
+      $('llmKey').value = '';
+      editModelForm();
     });
-  });
+  }
 
   function llmFormConfig() {
     return {
-      enabled: $('llmEnabled').checked,
+      provider, enabled: $('llmEnabled').checked,
       baseUrl: $('llmBase').value.trim(),
       model: $('llmModel').value.trim(),
       apiKey: $('llmKey').value.trim(),
     };
   }
 
-  function fillModelList(models) {
-    modelCache = Array.isArray(models) ? models : [];
-    const list = $('modelList');
-    list.textContent = '';
-    for (const id of modelCache) {
-      const option = document.createElement('option');
-      option.value = id;
-      list.appendChild(option);
-    }
-  }
-
-  function modelSummary(models) {
-    if (!models.length) return '服务已连接，但没有返回已下载的模型';
-    const head = models.slice(0, 6).join('、');
-    return models.length > 6 ? `${head} 等 ${models.length} 个模型` : head;
-  }
-
-  $('btnFetchModels').addEventListener('click', async () => {
-    const status = $('llmStatus');
-    setStatus(status, '正在读取本机模型列表…', 'info');
-    $('btnFetchModels').disabled = true;
-    try {
-      const res = await api.listModels({ baseUrl: $('llmBase').value.trim(), apiKey: $('llmKey').value.trim() });
-      if (res?.ok) {
-        fillModelList(res.models || []);
-        if (!res.models?.length) {
-          setStatus(status, '已连接模型服务，但列表为空：请先在本机下载/加载一个模型。', 'info');
-        } else {
-          if (!$('llmModel').value.trim() && res.models[0]) {
-            $('llmModel').value = res.models[0];
-            dirty.add('llm');
-          }
-          setStatus(status, `连接成功 · 发现 ${res.models.length} 个模型：${modelSummary(res.models)}`, 'ok');
-        }
-      } else {
-        fillModelList([]);
-        setStatus(status, '读取失败：' + (res?.error || '未知错误'), 'err');
-      }
-    } catch (error) {
-      setStatus(status, '读取失败：' + String(error?.message || error), 'err');
-    } finally {
-      $('btnFetchModels').disabled = false;
-    }
-  });
-
   $('btnSaveLlm').addEventListener('click', async () => {
     const status = $('llmStatus');
+    const revision = ++formRevision;
     const cfg = llmFormConfig();
-    dirty.delete('llm');
-    const ok = await update({ llmConfig: cfg }, {
-      onError: (message) => setStatus(status, message, 'err'),
-    });
-    if (ok) {
-      setStatus(status, `已保存 · 模型 ${cfg.model} · ${cfg.baseUrl}`, 'ok');
-      showToast('AI 设置已保存');
+    const ok = await update({ llmConfig: cfg }, { onError: message => setStatus(status, message, 'err') });
+    if (ok && revision === formRevision) {
+      dirty.delete('llm');
+      renderAssistant();
+      setStatus(status, cfg.enabled ? '已启用 ' + cfg.model + '，右键桌宠即可聊天' : '对话已关闭，密钥已清除', 'ok');
     }
   });
 
   $('btnTestLlm').addEventListener('click', async () => {
     const status = $('llmStatus');
-    const cfg = llmFormConfig();
-    setStatus(status, '正在测试本机模型服务…', 'info');
+    const revision = ++formRevision;
+    setStatus(status, '正在测试所选模型…', 'info');
     $('btnTestLlm').disabled = true;
     try {
-      const res = await api.testLlm(cfg);
-      if (res?.ok) {
-        fillModelList(res.models || []);
-        setStatus(status, `连接成功 · ${modelSummary(res.models || [])}`, 'ok');
-      } else {
-        setStatus(status, '连接失败：' + (res?.error || '未知错误'), 'err');
-      }
-    } catch (error) {
-      setStatus(status, '连接失败：' + String(error?.message || error), 'err');
+      const res = await api.testLlm(llmFormConfig());
+      if (revision !== formRevision) return;
+      if (res?.ok) setStatus(status, dirty.has('llm') ? '连接成功，保存后生效' : '连接成功', 'ok');
+      else setStatus(status, res?.error || '连接已取消', 'err');
+    } catch {
+      if (revision === formRevision) setStatus(status, '测试连接失败', 'err');
     } finally {
       $('btnTestLlm').disabled = false;
     }
@@ -476,7 +419,7 @@
     const btn = event.target.closest('button[data-fps]');
     if (btn) update({ maxFps: Number(btn.dataset.fps) });
   });
-  for (const id of ['followCursor', 'ambientIdle', 'showHudPill', 'lockedClickThrough', 'autoGhostInGame', 'perchOnActiveWindow', 'buddyEnabled']) {
+  for (const id of ['followCursor', 'ambientIdle', 'edgeSnap', 'showHudPill', 'lockedClickThrough', 'autoGhostInGame', 'perchOnActiveWindow', 'buddyEnabled']) {
     $(id).addEventListener('change', () => update({ [id]: $(id).checked }));
   }
   $('buddyChar').addEventListener('change', () => update({ buddyCharacter: $('buddyChar').value }));
@@ -528,6 +471,9 @@
 
   // ---- About tab
   $('btnResetAll').addEventListener('click', () => {
+    dirty.delete('llm');
+    formRevision++;
+    setStatus($('llmStatus'), '');
     runAction('reset-all', null, { toast: '已恢复全部默认设置' });
   });
 

@@ -332,7 +332,7 @@
       </nav>
       <div class="rail-foot">
         <span class="badge" id="portableBadge">本地运行</span>
-        <span id="versionText">v1.3.0</span>
+        <span id="versionText">v1.4.0</span>
       </div>
     </aside>
 
@@ -340,7 +340,7 @@
       <header class="topbar">
         <div>
           <h2 id="pageTitle">AI 共鸣对话</h2>
-          <p id="pageDesc">连接本机 Ollama / LM Studio，纯本地回环，不上传任何对话。</p>
+          <p id="pageDesc">发送消息时，所选服务会收到角色人设和最近三轮对话。</p>
         </div>
         <button class="ghost-btn" id="closeBtn">关闭</button>
       </header>
@@ -350,40 +350,39 @@
         <section class="tab active" id="tab-assistant">
           <div class="card">
             <div class="card-head">
-              <div class="card-title">本地模型连接</div>
-              <div class="card-sub">OpenAI 兼容接口 · 仅限 127.0.0.1 / localhost</div>
+              <div class="card-title">外接模型</div>
+              <div class="card-sub">保存后生效 · 不连接也能和桌宠互动</div>
             </div>
-            <label class="switch" style="margin-bottom: 13px">
-              <input type="checkbox" id="llmEnabled" />
-              <span class="track"></span>
-              <span class="txt">启用本地共鸣对话<small>关闭后仍可打开对话胶囊，但不会请求模型</small></span>
-            </label>
-            <div class="preset-row" style="margin-bottom: 12px">
-              <button class="preset-btn" data-preset="ollama">Ollama · 11434</button>
-              <button class="preset-btn" data-preset="lmstudio">LM Studio · 1234</button>
-              <button class="preset-btn" data-preset="custom">自定义回环地址</button>
+            <div class="row" style="justify-content: space-between; margin-bottom: 14px">
+              <div class="preset-row" aria-label="接口协议">
+                <button class="preset-btn" data-preset="openai">OpenAI</button>
+                <button class="preset-btn" data-preset="anthropic">Anthropic</button>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="llmEnabled" />
+                <span class="track"></span>
+                <span class="txt">启用对话</span>
+              </label>
             </div>
             <div class="row">
               <div class="field grow">
-                <label class="label" for="llmBase">接口地址 (Base URL)</label>
-                <input type="text" id="llmBase" placeholder="http://127.0.0.1:11434/v1" spellcheck="false" />
+                <label class="label" for="llmBase">接口地址 · Base URL</label>
+                <input type="text" id="llmBase" autocomplete="off" spellcheck="false" />
               </div>
               <div class="field grow">
                 <label class="label" for="llmModel">模型名称</label>
-                <input type="text" id="llmModel" list="modelList" placeholder="qwen2.5:7b" spellcheck="false" />
-                <datalist id="modelList"></datalist>
+                <input type="text" id="llmModel" spellcheck="false" />
               </div>
             </div>
-            <div class="row" style="margin-top: 11px">
-              <div class="field grow">
-                <label class="label" for="llmKey">API Key（可选，大多数本机服务留空即可）</label>
-                <input type="password" id="llmKey" placeholder="仅保存在本机设置文件中" autocomplete="off" />
-              </div>
-              <button class="btn" id="btnFetchModels" style="align-self: flex-end">读取本机模型</button>
+            <div class="field" style="margin-top: 12px">
+              <label class="label" for="llmKey">API Key</label>
+              <input type="password" id="llmKey" autocomplete="off" spellcheck="false" />
+              <span class="hint">密钥仅本次运行有效。关闭对话并保存或退出程序后清除。</span>
             </div>
-            <div class="row" style="margin-top: 13px">
-              <button class="btn primary" id="btnSaveLlm">保存 AI 设置</button>
+            <div class="row" style="margin-top: 14px">
+              <button class="btn primary" id="btnSaveLlm">保存设置</button>
               <button class="btn" id="btnTestLlm">测试连接</button>
+              <span class="hint">测试会发送一条简短消息</span>
             </div>
             <div class="status" id="llmStatus"></div>
           </div>
@@ -457,9 +456,11 @@
               <div class="card-title">互动与系统行为</div>
               <div class="card-sub">所有开关即时生效并自动保存</div>
             </div>
+            <p class="hint" style="margin: 0 0 14px">点额头会点头，戳脸颊会躲。双击眨眼，长按贴贴，按鼠标中键喂草莓。左右轻扫头顶可以摸头。</p>
             <div class="row wrap" style="gap: 10px 26px">
               <label class="switch"><input type="checkbox" id="followCursor" /><span class="track"></span><span class="txt">全屏鼠标视线跟随</span></label>
               <label class="switch"><input type="checkbox" id="ambientIdle" /><span class="track"></span><span class="txt">自然待机小动作</span></label>
+              <label class="switch"><input type="checkbox" id="edgeSnap" /><span class="track"></span><span class="txt">拖到屏幕边缘时探头<small>沿边拖动换位置，单击或向内拉出</small></span></label>
               <label class="switch"><input type="checkbox" id="showHudPill" /><span class="track"></span><span class="txt">显示波片 HUD 胶囊</span></label>
             </div>
             <div class="divider"></div>
@@ -549,7 +550,7 @@
             <label class="switch">
               <input type="checkbox" id="bridgeEnabled" />
               <span class="track"></span>
-              <span class="txt">启用本地 AI 桥接 HTTP 服务<small>POST http://127.0.0.1:端口/emit · GET /status</small></span>
+              <span class="txt">启用桌宠动作桥接服务<small>POST http://127.0.0.1:端口/emit · GET /status</small></span>
             </label>
             <div class="row" style="margin-top: 11px; align-items: flex-end">
               <div class="field" style="width: 170px">
@@ -588,7 +589,7 @@
           <div class="card">
             <div class="card-head">
               <div class="card-title">运行信息</div>
-              <div class="card-sub">纯本地 · 零公网请求</div>
+              <div class="card-sub">对话服务默认关闭</div>
             </div>
             <div class="info-grid">
               <div class="info-cell"><div class="k">版本</div><div class="v" id="aboutVersion">—</div></div>
@@ -596,7 +597,7 @@
               <div class="info-cell"><div class="k">存档目录</div><div class="v" id="aboutStorage">—</div></div>
               <div class="info-cell"><div class="k">可用角色</div><div class="v" id="aboutChars">—</div></div>
               <div class="info-cell"><div class="k">专注番茄钟</div><div class="v" id="aboutPomo">—</div></div>
-              <div class="info-cell"><div class="k">网络访问</div><div class="v">仅本机回环 127.0.0.1 / localhost</div></div>
+              <div class="info-cell"><div class="k">网络访问</div><div class="v">外接对话按需联网</div></div>
             </div>
           </div>
 

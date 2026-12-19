@@ -1,8 +1,10 @@
 'use strict';
 
+const { validateLlmConfig, modelRequest, replyText, httpError } = require('./providers.cjs');
+
 // A session belongs to one window and one character revision, including its persona.
 // A late reply must never animate another pet or enter its conversation.
-function createChat({ dispatch, request = fetch, timeout = 18000 }) {
+function createChat({ dispatch, request = fetch, timeout = 35000 }) {
   let identity;
   let history = [];
   let current;
@@ -19,6 +21,7 @@ function createChat({ dispatch, request = fetch, timeout = 18000 }) {
     cancel();
     identity = { character, revision, persona };
     history = [];
+    return true;
   }
 
   function reset() {
@@ -29,15 +32,10 @@ function createChat({ dispatch, request = fetch, timeout = 18000 }) {
   async function ask(message, config, system) {
     const text = String(message || '').trim();
     if (!text) return { ok: false, error: '消息不能为空' };
-    let url;
-    try {
-      url = new URL(config.baseUrl);
-      if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
-          url.username || url.password || url.search || url.hash) throw new Error();
-      url.pathname = url.pathname.replace(/\/+$/, '') + '/chat/completions';
-    } catch {
-      return { ok: false, error: '请设置本机 Ollama 或 LM Studio 的 HTTP 回环地址' };
-    }
+    const checked = validateLlmConfig(config);
+    if (!checked.ok) return checked;
+    if (!checked.value.enabled) return { ok: false, error: '请先在控制中心启用外接对话' };
+    if (!checked.apiKey) return { ok: false, error: '请在控制中心输入 API Key 并保存' };
 
     cancel();
     const controller = new AbortController();
@@ -46,29 +44,23 @@ function createChat({ dispatch, request = fetch, timeout = 18000 }) {
     const user = { role: 'user', content: text };
     try {
       dispatch({ agent: 'thinking' });
-      const headers = { 'Content-Type': 'application/json' };
-      if (config.apiKey) headers.Authorization = 'Bearer ' + config.apiKey;
-      const response = await request(url, {
-        method: 'POST', headers, redirect: 'error', signal: controller.signal,
-        body: JSON.stringify({
-          model: config.model || 'qwen2.5:7b', max_tokens: 120, temperature: 0.78,
-          messages: [{ role: 'system', content: system }, ...history, user],
-        }),
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const { url, options } = modelRequest({ ...checked.value, apiKey: checked.apiKey }, [...history, user], system);
+      const response = await request(url, { ...options, signal: controller.signal });
+      if (current !== controller) return { ok: false, cancelled: true };
+      if (!response.ok) return { ok: false, error: httpError(response.status) };
       const data = await response.json();
       if (current !== controller) return { ok: false, cancelled: true };
       controller.signal.throwIfAborted();
-      const reply = String(data?.choices?.[0]?.message?.content || '').trim();
-      if (!reply) throw new Error('模型返回内容为空');
+      const reply = replyText(data, checked.value.provider);
+      if (!reply) return { ok: false, error: '模型没有返回文本，请检查模型与接口格式' };
       history = [...history, user, { role: 'assistant', content: reply }].slice(-6);
       const tag = reply.match(/^\[(happy|cheer|shy|wink|angry|sleepy|surprised|dizzy)\]\s*/i);
       dispatch({ emotion: tag?.[1].toLowerCase(), text: reply.slice(tag?.[0].length || 0).trim() || reply });
       return { ok: true, reply };
-    } catch (error) {
+    } catch {
       if (current !== controller) return { ok: false, cancelled: true };
       dispatch({ emotion: 'dizzy' });
-      return { ok: false, error: controller.signal.aborted ? '本地模型响应超时' : String(error.message || error) };
+      return { ok: false, error: controller.signal.aborted ? '模型响应超时，请重试' : '连接失败，请检查网络、接口地址和返回格式' };
     } finally {
       clearTimeout(timer);
       if (current === controller) {

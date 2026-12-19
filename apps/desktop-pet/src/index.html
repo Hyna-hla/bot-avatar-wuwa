@@ -41,9 +41,9 @@
       display: block;
       width: 220px;
       cursor: grab;
-      will-change: transform;
     }
     bot-avatar#pet canvas {
+      transition: transform 180ms var(--ease-out);
       outline: none !important;
       border: none !important;
     }
@@ -55,7 +55,8 @@
       top: 8px;
       left: 50%;
       transform: translateX(-50%) translateY(6px) scale(0.96);
-      max-width: 86%;
+      width: max-content;
+      max-width: min(320px, 90%);
       padding: 8px 14px;
       border-radius: 14px;
       background: rgba(14, 18, 30, 0.90);
@@ -82,71 +83,9 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0) scale(1);
     }
-    /* Solaris-3 Floating Quick Dock: only visible when hovering over the pet */
-    #quickDock {
-      position: absolute;
-      bottom: 10px;
-      left: 50%;
-      transform: translateX(-50%) translateY(6px) scale(0.96);
-      transform-origin: bottom center;
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      padding: 4px 6px;
-      border-radius: 999px;
-      background: rgba(13, 17, 28, 0.88);
-      border: 1px solid rgba(135, 224, 255, 0.34);
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
-      opacity: 0;
-      pointer-events: none;
-      transition:
-        opacity 160ms var(--ease-out),
-        transform 160ms var(--ease-out);
-      z-index: 15;
-    }
-    #quickDock.visible {
-      opacity: 1;
-      pointer-events: auto;
-      transform: translateX(-50%) translateY(0) scale(1);
-    }
-    .dock-btn {
-      width: 26px;
-      height: 26px;
-      padding: 0;
-      border-radius: 999px;
-      background: transparent;
-      color: #d8ebff;
-      font: inherit;
-      font-size: 12px;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition:
-        transform 130ms var(--ease-out),
-        background-color 130ms var(--ease-out),
-        color 130ms var(--ease-out);
-    }
-    @media (hover: hover) and (pointer: fine) {
-      .dock-btn:hover {
-        background: rgba(125, 222, 255, 0.22);
-        color: #ffffff;
-        transform: translateY(-1px);
-      }
-    }
-    .dock-btn:active {
-      transform: scale(0.93);
-    }
-    .dock-sep {
-      width: 1px;
-      height: 14px;
-      background: rgba(155, 190, 235, 0.24);
-      margin: 0 2px;
-    }
     #hud {
       position: absolute;
-      bottom: 42px;
+      bottom: 12px;
       left: 50%;
       transform: translateX(-50%);
       display: none;
@@ -168,42 +107,25 @@
       display: inline-flex;
     }
     #stage.chat-open #hud,
-    #stage.chat-open #quickDock {
-      opacity: 0 !important;
-      pointer-events: none !important;
+    #stage.history #bubble,
+    #stage.peeking #hud,
+    #stage.peeking #bubble,
+    #stage.peeking #emote-layer,
+    #stage.dragging #hud,
+    #stage.dragging #bubble { display: none; }
+
+    #pet { touch-action: none; }
+    #stage.peeking #pet { cursor: pointer; }
+
+    .chat-capsule button:focus-visible, .chat-panel button:focus-visible {
+      outline: 2px solid #87e0ff !important;
     }
-    /* Phase 8: 悬停 Dock 时在 HUD 胶囊右侧浮现的微缩波片扣减按钮 */
-    #wpQuick {
-      display: none;
-      align-items: center;
-      gap: 4px;
-      pointer-events: auto;
-    }
-    #hud.dock-hover #wpQuick {
-      display: inline-flex;
-    }
-    .wp-mini {
-      border: 1px solid rgba(255, 176, 122, 0.5);
-      background: rgba(64, 30, 18, 0.88);
-      color: #ffd9b8;
-      font-size: 10px;
-      font-weight: 700;
-      line-height: 1;
-      border-radius: 999px;
-      padding: 2px 7px;
-      cursor: pointer;
-    }
-    .wp-mini:hover {
-      background: rgba(126, 56, 28, 0.95);
-      color: #ffe9d6;
-    }
-    /* Phase 7: AI 共鸣对话胶囊 — 毛玻璃浮层，打开时接管底部 Dock 位置 */
     .chat-capsule {
       position: absolute;
       bottom: 6px;
       left: 50%;
-      transform: translateX(-50%) translateY(8px);
-      width: 88%;
+      transform: translateX(-50%);
+      width: min(356px, 96%);
       display: none;
       align-items: center;
       gap: 4px;
@@ -215,7 +137,6 @@
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
       opacity: 0;
-      transition: opacity 0.16s ease, transform 0.16s ease;
       z-index: 30;
       margin: 0;
     }
@@ -251,16 +172,29 @@
     .chat-capsule button:hover {
       background: rgba(135, 224, 255, 0.4);
     }
+    #chatClose, #chatHistory {
+      background: transparent;
+      color: #d1e6f5;
+      font-size: 16px;
+      padding: 0;
+    }
+    #chatHistory[aria-expanded="true"], #chatHistory:hover, #chatClose:hover { background: #36546b; }
+    #chatHistory svg { display: block; margin: auto; }
+    @media (max-height: 330px) {
+      #bubble { font-size: 11px; padding: 5px 9px; top: 3px; -webkit-line-clamp: 3; }
+      .chat-panel .chat-chips, .chat-who small { display: none; }
+      .chat-head { gap: 4px; }
+    }
     /* Phase 20: 对话记录面板 — 打开胶囊时从上方展开的毛玻璃聊天记录 */
     .chat-panel {
       position: absolute;
       bottom: 44px;
       left: 50%;
-      transform: translateX(-50%) translateY(8px) scale(0.98);
+      transform: translateX(-50%);
       width: min(322px, 94%);
       height: 55%;
       max-height: 238px;
-      min-height: 118px;
+      min-height: 0;
       display: flex;
       flex-direction: column;
       border-radius: 16px;
@@ -271,11 +205,12 @@
       -webkit-backdrop-filter: blur(12px);
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.16s ease, transform 0.16s ease;
+      visibility: hidden;
       z-index: 28;
       overflow: hidden;
     }
     .chat-panel.open {
+      visibility: visible;
       opacity: 1;
       pointer-events: auto;
       transform: translateX(-50%) translateY(0) scale(1);
@@ -456,7 +391,6 @@
       position: absolute;
       font-size: 22px;
       line-height: 1;
-      will-change: transform, opacity;
       animation: emote-float 1.15s cubic-bezier(0.22, 0.9, 0.3, 1) forwards;
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
     }
@@ -478,21 +412,26 @@
         opacity: 0;
       }
     }
+    .snack {
+      animation: bite 540ms var(--ease-out) both;
+    }
+    @keyframes bite {
+      0% { transform: translate(-50%, 20%) scale(0.92); opacity: 0; }
+      35%, 54% { transform: translate(-50%, -45%) scale(1); opacity: 1; }
+      100% { transform: translate(-50%, -96%) scale(0.7); opacity: 0; }
+    }
     @media (prefers-reduced-motion: reduce) {
-      #bubble,
-      #quickDock,
-      .dock-btn {
-        transition: opacity 140ms ease, background-color 140ms ease;
-      }
-      #bubble,
-      #bubble.visible,
-      #quickDock,
-      #quickDock.visible {
+      #bubble, #bubble.visible {
+        transition: opacity 140ms ease;
         transform: translateX(-50%);
       }
-      .emote {
-        animation-duration: 0.5s;
-      }
+      .emote { animation: fade 500ms ease forwards; }
+      .msg.thinking i { animation: none; }
+      bot-avatar#pet canvas { transition: none; }
+    }
+    @keyframes fade {
+      from { opacity: 1; }
+      to { opacity: 0; }
     }
   </style>
 </head>
@@ -500,26 +439,13 @@
   <div id="stage">
     <div id="bubble"></div>
     <bot-avatar id="pet" data-direct-webgl blink="auto"></bot-avatar>
-    <div id="hud"><span id="hudText"></span><span id="wpQuick"><button type="button" class="wp-mini" id="wpMinus40" title="刚刷完声骸本 -40">-40</button><button type="button" class="wp-mini" id="wpMinus60" title="刚打完无音区/周本 -60">-60</button></span></div>
-    <div id="quickDock" aria-label="快捷交互栏">
-      <button class="dock-btn" data-nav="-1" title="上一位共鸣者">‹</button>
-      <span class="dock-sep"></span>
-      <button class="dock-btn" data-act="wink" title="俏皮眨眼">😉</button>
-      <button class="dock-btn" data-act="starry" title="共鸣觉醒">✦</button>
-      <button class="dock-btn" data-act="shy" title="害羞脸红">//</button>
-      <button class="dock-btn" data-act="cheer" title="元气应援">♪</button>
-      <button class="dock-btn" data-act="greet" title="打招呼">👋</button>
-      <span class="dock-sep"></span>
-      <button class="dock-btn" data-nav="1" title="下一位共鸣者">›</button>
-      <button class="dock-btn" id="dockChat" title="AI 共鸣对话 (Alt+Space)">💬</button>
-      <button class="dock-btn" id="dockMenu" title="更多设置与波片追踪">☰</button>
-    </div>
+    <div id="hud"><span id="hudText"></span></div>
     <section id="chatPanel" class="chat-panel" aria-label="共鸣对话记录">
       <header class="chat-head">
         <div class="chat-who">
           <span class="chat-dot"></span>
           <span id="chatTitle">共鸣者</span>
-          <small>本地共鸣链路</small>
+          <small id="chatProvider"></small>
         </div>
         <div class="chat-tools">
           <button type="button" id="chatSettings" class="chat-tool" title="打开控制中心">⚙ 设置</button>
@@ -530,12 +456,18 @@
       <div id="chatChips" class="chat-chips">
         <button type="button" class="chip" data-say="今天陪我聊聊天吧！">聊聊天</button>
         <button type="button" class="chip" data-say="给我打打气！">求鼓励</button>
-        <button type="button" class="chip" data-say="我现在该清体力吗？">清体力</button>
+        <button type="button" class="chip" data-say="讲个短笑话吧">讲笑话</button>
       </div>
     </section>
     <form id="chat-capsule" class="chat-capsule">
-      <input type="text" id="chatInput" placeholder="和团子聊聊… (Enter发送)" autocomplete="off" />
-      <button type="submit" id="chatSend">➤</button>
+      <button type="button" id="chatHistory" aria-controls="chatPanel" aria-expanded="false" title="对话记录与设置">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 10a9 9 0 1 1 1.4 7M3 4v6h6M12 7v5l3 2"/>
+        </svg>
+      </button>
+      <input type="text" id="chatInput" placeholder="和我聊聊…" autocomplete="off" maxlength="4000" />
+      <button type="submit" id="chatSend" title="发送">➤</button>
+      <button type="button" id="chatClose" title="关闭对话 (Esc)">×</button>
     </form>
     <div id="emote-layer"></div>
   </div>
@@ -543,6 +475,7 @@
   <script src="../vendor/bot-avatar.js"></script>
   <script src="./characters.js"></script>
   <script src="./voice.js"></script>
+  <script src="./motion.js"></script>
   <script src="./renderer.js"></script>
 </body>
 </html>
